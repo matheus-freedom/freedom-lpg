@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { LessonPlan, User, WeeklyInspirations } from '../types';
+import { LessonPlan, Turma, User, WeeklyInspirations } from '../types';
 import LessonCarousel from '../components/LessonCarousel';
 import { getRecentPlans, getLessonCounts } from '../services/storageService';
+import { listMyTurmas } from '../services/turmasService';
+import { hasClassOn, formatTime, turmaProgress } from '../services/turmaHelpers';
 import { getCurrentInspirations, pickDailyHighlights, proposalToPrefill, formatRefreshCountdown } from '../services/inspirationsService';
 
 interface HomeProps {
@@ -23,6 +25,7 @@ const Home: React.FC<HomeProps> = ({ user }) => {
   const [recentPlans, setRecentPlans] = useState<LessonPlan[]>([]);
   const [counts, setCounts] = useState<{ mine: number; global: number } | null>(null);
   const [inspirations, setInspirations] = useState<WeeklyInspirations | null>(null);
+  const [todayTurmas, setTodayTurmas] = useState<Turma[]>([]);
 
   useEffect(() => {
     // As três buscas são independentes — disparamos juntas e cada uma
@@ -33,6 +36,15 @@ const Home: React.FC<HomeProps> = ({ user }) => {
     });
     getLessonCounts(user?.id).then(setCounts);
     getCurrentInspirations().then(setInspirations);
+    // Turmas ativas com aula hoje (pelos dias da semana cadastrados na turma).
+    if (user?.id) {
+      listMyTurmas(user.id)
+        .then(list => setTodayTurmas(
+          list.filter(t => t.status === 'ativa' && hasClassOn(t))
+              .sort((a, b) => (a.time || '').localeCompare(b.time || ''))
+        ))
+        .catch(e => console.error('Erro ao buscar turmas de hoje:', e));
+    }
   }, [user]);
 
   const firstName = user ? user.name.split(' ')[0] : '';
@@ -65,6 +77,48 @@ const Home: React.FC<HomeProps> = ({ user }) => {
           </span>
         </Link>
       </header>
+
+      {/* ── Aulas de hoje (só aparece se houver turma com aula hoje) ── */}
+      {todayTurmas.length > 0 && (
+        <section className="mb-10">
+          <div className="flex items-center justify-between mb-4 px-1">
+            <div>
+              <h2 className="font-title text-lg text-freedom-gray uppercase tracking-tighter">Suas aulas de hoje</h2>
+              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Próximo passo do caminho de cada turma</p>
+            </div>
+            <Link to="/turmas" className="text-freedom-orange font-black text-[10px] uppercase tracking-[0.2em] hover:underline">
+              Minhas turmas →
+            </Link>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {todayTurmas.map(t => {
+              const p = turmaProgress(t);
+              const next = p.nextIndex >= 0 ? t.slots[p.nextIndex] : null;
+              return (
+                <div key={t.id} className="bg-white rounded-3xl border border-gray-100 shadow-sm hover:shadow-xl transition-all p-5 flex items-center gap-4">
+                  <div className="w-16 h-16 shrink-0 rounded-2xl bg-freedom-gray text-white flex flex-col items-center justify-center">
+                    <span className="font-extrabold text-lg leading-none">{formatTime(t.time)}</span>
+                    <span className="text-freedom-orange text-[9px] font-black mt-1">{t.level}</span>
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <Link to={`/turmas/${t.id}`} className="block font-extrabold text-freedom-gray tracking-tight truncate hover:text-freedom-orange">{t.name}</Link>
+                    <p className="text-[11px] font-bold text-gray-500 truncate">
+                      {next ? <>Aula {p.nextIndex + 1} · {next.grammarTopic}</> : 'Nível concluído 🏁'}
+                    </p>
+                    {next && (
+                      next.plan ? (
+                        <Link to={`/classroom/${next.plan.id}`} className="inline-block mt-1.5 text-[10px] font-black uppercase tracking-widest text-freedom-orange hover:underline">▶ Apresentar aula pronta</Link>
+                      ) : (
+                        <Link to={`/turmas/${t.id}`} className="inline-block mt-1.5 text-[10px] font-black uppercase tracking-widest text-gray-400 hover:text-freedom-orange">Preparar aula →</Link>
+                      )
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* ── Palco: últimas aulas ──────────────────────────────── */}
       <section className="mb-12">
@@ -127,7 +181,14 @@ const Home: React.FC<HomeProps> = ({ user }) => {
       </section>
 
       {/* ── Atalhos ──────────────────────────────────────────── */}
-      <section className={`grid grid-cols-1 ${user?.role === 'admin' ? 'md:grid-cols-3' : 'md:grid-cols-2'} gap-5 mb-12`}>
+      <section className={`grid grid-cols-1 ${user?.role === 'admin' ? 'md:grid-cols-2 lg:grid-cols-4' : 'md:grid-cols-3'} gap-5 mb-12`}>
+        <Link to="/turmas" className="group bg-white hover:bg-freedom-gray rounded-3xl border border-gray-100 p-6 flex items-center justify-between transition-all shadow-sm hover:shadow-xl">
+          <div>
+            <h3 className="font-extrabold tracking-tight text-freedom-gray group-hover:text-white transition-colors">Minhas Turmas</h3>
+            <p className="text-[10px] font-bold uppercase tracking-widest text-gray-400 group-hover:text-gray-300">O caminho de cada turma no nível</p>
+          </div>
+          <span className="text-3xl">📁</span>
+        </Link>
         <Link to="/history" className="group bg-white hover:bg-freedom-gray rounded-3xl border border-gray-100 p-6 flex items-center justify-between transition-all shadow-sm hover:shadow-xl">
           <div>
             <h3 className="font-extrabold tracking-tight text-freedom-gray group-hover:text-white transition-colors">Freedom Library</h3>

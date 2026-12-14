@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { HashRouter as Router, Routes, Route, Link, Navigate } from 'react-router-dom';
+import { HashRouter as Router, Routes, Route, Link, Navigate, useLocation } from 'react-router-dom';
 import { auth, db } from './services/firebase';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
@@ -15,7 +15,18 @@ import Login from './views/Login';
 import AdminDashboard from './views/AdminDashboard';
 import Profile from './views/Profile';
 import Inspirations from './views/Inspirations';
+import Turmas from './views/Turmas';
+import TurmaDetail from './views/TurmaDetail';
 import { User } from './types';
+
+// Ao trocar de tela, volta ao topo. Sem isso, a tela nova abre na mesma
+// altura de rolagem da anterior (ex.: sair do Quick Lesson rolado até o
+// botão "Generate" abria a aula pela metade, escondendo o topo).
+const ScrollToTop: React.FC = () => {
+  const { pathname } = useLocation();
+  useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
+  return null;
+};
 
 const App: React.FC = () => {
   const [user, setUser] = useState<User | null>(null);
@@ -65,6 +76,7 @@ const App: React.FC = () => {
 
   return (
     <Router>
+      <ScrollToTop />
       {!user ? (
         <Routes>
           <Route path="/login" element={<Login />} />
@@ -102,6 +114,7 @@ const App: React.FC = () => {
                   {user.role === 'admin' && (
                     <Link to="/admin" className="text-green-400 hover:text-white transition-colors border-b border-green-400/30">Admin Panel</Link>
                   )}
+                  <Link to="/turmas" className="hover:text-freedom-orange transition-colors">Minhas Turmas</Link>
                   <Link to="/history" className="hover:text-freedom-orange transition-colors">Freedom Library</Link>
                   <Link to="/inspirations" className="hover:text-freedom-orange transition-colors">Inspirações</Link>
                   <Link to="/quick-generate" className="hover:text-freedom-orange transition-colors">Quick Lesson</Link>
@@ -124,6 +137,8 @@ const App: React.FC = () => {
               <Route path="/inspirations" element={<Inspirations user={user} />} />
               <Route path="/inspirations/:view" element={<Inspirations user={user} />} />
               <Route path="/inspirations/:view/:weekId" element={<Inspirations user={user} />} />
+              <Route path="/turmas" element={<Turmas user={user} />} />
+              <Route path="/turmas/:id" element={<TurmaDetail user={user} />} />
               <Route path="/profile" element={<Profile />} />
               <Route path="/admin" element={user.role === 'admin' ? <AdminDashboard /> : <Navigate to="/" replace />} />
               <Route path="/login" element={<Navigate to="/" replace />} />
