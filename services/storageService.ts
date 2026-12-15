@@ -70,6 +70,23 @@ const getAuthorInfo = async (uid: string): Promise<{ authorName: string; authorI
   }
 };
 
+// ── DONO DA AULA ──
+// Diz se a aula foi criada pelo professor com este uid.
+//
+// POR QUE COMPARAR PELO uid E NÃO PELO NOME:
+// O authorName é só um texto de exibição e muda com o tempo — o mesmo
+// professor aparece como "Matheus Almeida · @teachermatheus", "Matheus de
+// Almeida" ou "Freedom Teacher", dependendo de quando a aula foi salva.
+// O uid do Firebase nunca muda, e o saveLessonPlanSafely grava userId e
+// authorId em toda aula (conferido em 15/dez/2026: as 894 aulas têm userId).
+export const isPlanOwnedBy = (
+  plan: { userId?: string; authorId?: string },
+  uid?: string | null
+): boolean => {
+  if (!uid) return false;
+  return plan.userId === uid || plan.authorId === uid;
+};
+
 // --- FUNÇÃO AUXILIAR: UPLOAD DE IMAGEM ---
 const uploadImageAndGetUrl = async (base64Image: string, planId: string): Promise<string> => {
   try {
