@@ -52,6 +52,12 @@ export interface LessonPlan {
   id: string;
   createdAt: number;
   authorName: string;
+  // uid do Firebase Auth de quem criou a aula. Gravados pelo
+  // saveLessonPlanSafely em toda aula salva — é por eles (e não pelo
+  // authorName, que muda quando o professor edita o perfil) que sabemos
+  // de quem a aula é. Ver isPlanOwnedBy() em services/storageService.ts.
+  userId?: string;
+  authorId?: string;
   title: string;
   level: CEFRLevel;
   studentCount: StudentCount;

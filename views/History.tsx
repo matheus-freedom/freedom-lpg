@@ -1,30 +1,46 @@
 
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { LessonPlan, User } from '../types';
 import FredGuide from '../components/FredGuide';
-import { getSavedPlans, deletePlanSafely } from '../services/storageService';
+import { getSavedPlans, deletePlanSafely, isPlanOwnedBy } from '../services/storageService';
 
-const History: React.FC = () => {
+// O professor logado vem do App.tsx (lido do Firebase Auth), igual à Home
+// e às Turmas. Antes esta tela lia localStorage('freedom_user'), que ficou
+// vazio depois da migração para o Firebase — por isso "Minhas Aulas" não
+// filtrava nada e o botão de excluir nunca aparecia.
+interface HistoryProps {
+  user: User;
+}
+
+const History: React.FC<HistoryProps> = ({ user }) => {
   const [plans, setPlans] = useState<LessonPlan[]>([]);
   const [filteredPlans, setFilteredPlans] = useState<LessonPlan[]>([]);
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
-  
+
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
   const [levelFilter, setLevelFilter] = useState<string>('ALL');
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
-  const [ownershipFilter, setOwnershipFilter] = useState<'ALL' | 'MINE'>('ALL');
+
+  // "Banco Global" x "Minhas Aulas" fica guardado no endereço
+  // (#/history?aulas=minhas). Assim, quando o professor abre uma aula e
+  // volta, continua vendo as aulas dele, em vez de cair de novo no banco
+  // global. O replace evita criar uma entrada no histórico a cada clique.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const ownershipFilter: 'ALL' | 'MINE' = searchParams.get('aulas') === 'minhas' ? 'MINE' : 'ALL';
+  const setOwnershipFilter = (value: 'ALL' | 'MINE') => {
+    const next = new URLSearchParams(searchParams);
+    if (value === 'MINE') next.set('aulas', 'minhas');
+    else next.delete('aulas');
+    setSearchParams(next, { replace: true });
+  };
 
   useEffect(() => {
     const fetchData = async () => {
       setLoading(true);
       const savedPlans = await getSavedPlans();
       setPlans(savedPlans);
-      
-      const userStr = localStorage.getItem('freedom_user');
-      if (userStr) setCurrentUser(JSON.parse(userStr));
       setLoading(false);
     };
     fetchData();
@@ -33,9 +49,9 @@ const History: React.FC = () => {
   useEffect(() => {
     let result = plans;
 
-    // Filter by ownership
-    if (ownershipFilter === 'MINE' && currentUser) {
-      result = result.filter(p => p.authorName === currentUser.name || p.authorName === currentUser.username);
+    // Filter by ownership — pelo uid do professor, não pelo nome.
+    if (ownershipFilter === 'MINE') {
+      result = result.filter(p => isPlanOwnedBy(p, user.id));
     }
 
     if (searchTerm) {
@@ -55,7 +71,7 @@ const History: React.FC = () => {
     }
 
     setFilteredPlans(result);
-  }, [plans, searchTerm, levelFilter, typeFilter, ownershipFilter, currentUser]);
+  }, [plans, searchTerm, levelFilter, typeFilter, ownershipFilter, user.id]);
 
   const deletePlan = async (id: string, e: React.MouseEvent) => {
     e.preventDefault();
@@ -154,7 +170,7 @@ const History: React.FC = () => {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
           {filteredPlans.map((plan) => {
-            const isMine = currentUser && (plan.authorName === currentUser.name || plan.authorName === currentUser.username);
+            const isMine = isPlanOwnedBy(plan, user.id);
             return (
               <Link key={plan.id} to={`/lesson/${plan.id}`} className="group bg-white rounded-[2.5rem] shadow-sm hover:shadow-2xl transition-all border border-gray-100 relative flex flex-col h-full overflow-hidden">
                 
