@@ -159,6 +159,8 @@ export interface InspirationPrefill {
 // Cada turma é um documento na coleção "turmas" do Firestore.
 // Dentro dela, `slots` é o "caminho": um quadradinho por aula, na ordem
 // da sequência gramatical oficial (data/grammarCurriculum.ts).
+// A mesma pasta acompanha a turma por vários níveis: ao terminar o A1,
+// "Iniciar A2" acrescenta o caminho do A2 depois da linha de chegada.
 
 export type TurmaStatus = 'ativa' | 'trancada' | 'encerrada';
 export type Weekday = 'seg' | 'ter' | 'qua' | 'qui' | 'sex' | 'sab' | 'dom';
@@ -178,9 +180,10 @@ export interface TurmaSlotPlan {
 
 export interface TurmaSlot {
   id: string;                     // estável, não muda se o caminho for reorganizado
+  level?: CEFRLevel;              // nível a que o quadradinho pertence (ausente nas turmas antigas = 1º nível)
   grammarTopic: string;           // tema gramatical deste quadradinho
   curriculumIndex: number | null; // posição na sequência oficial (0 = 1º tema) ou null para tema livre
-  isExtra?: boolean;              // quadradinho acrescentado pelo professor
+  isExtra?: boolean;              // "extra class" inserida pelo professor (reforço ou tema fora do cronograma)
   plan?: TurmaSlotPlan;           // aula escolhida para este quadradinho
   taught?: boolean;               // aula já foi dada
   taughtAt?: string;              // 'AAAA-MM-DD'
@@ -194,7 +197,8 @@ export interface Turma {
   ownerName: string;
   name: string;               // padrão: "Seg/Qua - 21h"
   autoName: boolean;          // true = nome acompanha dias/horário automaticamente
-  level: CEFRLevel;
+  level: CEFRLevel;           // nível ATUAL da turma (o último iniciado)
+  levels?: CEFRLevel[];       // níveis do caminho, na ordem (ex.: ['A1', 'A2'])
   weekdays: Weekday[];
   time: string;               // 'HH:MM'
   studentCount: StudentCount;
@@ -202,7 +206,7 @@ export interface Turma {
   startDate?: string;         // 'AAAA-MM-DD'
   notes?: string;
   slots: TurmaSlot[];
-  previousTurmaId?: string;   // turma do nível anterior (quando a turma "avança de nível")
+  previousTurmaId?: string;   // legado: elo entre pastas de níveis diferentes (não é mais criado)
   nextTurmaId?: string;
   createdAt: number;
   updatedAt: number;

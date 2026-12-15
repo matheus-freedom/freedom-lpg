@@ -5,7 +5,7 @@ import TurmaFormModal from '../components/TurmaFormModal';
 import { Turma, TurmaStatus, User } from '../types';
 import { listAllTurmas, listMyTurmas } from '../services/turmasService';
 import {
-  STATUS_META, STATUS_ORDER, formatWeekdaysLong, formatTime, slotState, studentsLabel, turmaProgress,
+  STATUS_META, STATUS_ORDER, formatWeekdaysLong, formatTime, slotLevel, slotState, studentsLabel, turmaLevels, turmaProgress,
 } from '../services/turmaHelpers';
 
 /**
@@ -51,7 +51,7 @@ const Turmas: React.FC<TurmasProps> = ({ user }) => {
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-8 animate-fadeIn">
-      <FredGuide message="Cada pasta é uma turma, e dentro dela está o caminho até o fim do nível, na sequência gramatical da Freedom. Preencha os quadradinhos com aulas e marque as que já deu: no fim do ano você vê tudo o que cada turma estudou." />
+      <FredGuide message="Cada pasta é uma turma, e dentro dela está o caminho da turma, nível a nível, na sequência gramatical da Freedom. Preencha os quadradinhos com aulas, use o + da estrada para extra classes e marque as aulas que já deu: no fim do ano você vê tudo o que cada turma estudou." />
 
       {/* ── Cabeçalho ─────────────────────────────────────────── */}
       <div className="flex flex-col lg:flex-row justify-between items-start lg:items-end gap-6 mb-8">
@@ -60,7 +60,7 @@ const Turmas: React.FC<TurmasProps> = ({ user }) => {
             Minhas <span className="text-freedom-orange">Turmas</span>
           </h1>
           <p className="text-gray-400 font-bold text-[10px] uppercase tracking-widest mt-3">
-            O caminho de cada turma até o fim do nível
+            O caminho de cada turma, nível a nível
           </p>
         </div>
         <div className="flex items-center gap-3 flex-wrap">
@@ -138,8 +138,9 @@ const Turmas: React.FC<TurmasProps> = ({ user }) => {
 
 // ── Uma pasta ─────────────────────────────────────────────────
 const FolderCard: React.FC<{ turma: Turma; showOwner: boolean }> = ({ turma, showOwner }) => {
-  const p = turmaProgress(turma);
+  const p = turmaProgress(turma);                       // nível atual
   const meta = STATUS_META[turma.status];
+  const pastLevels = turmaLevels(turma).slice(0, -1);   // níveis que a turma já percorreu nesta pasta
   const next = p.nextIndex >= 0 ? turma.slots[p.nextIndex] : null;
   const muted = turma.status !== 'ativa';
 
@@ -149,7 +150,12 @@ const FolderCard: React.FC<{ turma: Turma; showOwner: boolean }> = ({ turma, sho
       <div className={`absolute -top-3 left-0 h-6 w-[42%] rounded-t-2xl ${meta.tab} transition-colors`} />
       <div className={`relative bg-white rounded-3xl rounded-tl-none border border-gray-100 shadow-sm group-hover:shadow-2xl group-hover:-translate-y-1 transition-all p-6 flex flex-col min-h-[240px] ${muted ? 'opacity-80 group-hover:opacity-100' : ''}`}>
         <div className="flex items-center justify-between mb-4">
-          <span className="bg-freedom-gray text-freedom-orange px-3 py-1 rounded-full text-[11px] font-black tracking-widest">{turma.level}</span>
+          <span className="flex items-center gap-2">
+            <span className="bg-freedom-gray text-freedom-orange px-3 py-1 rounded-full text-[11px] font-black tracking-widest">{turma.level}</span>
+            {pastLevels.length > 0 && (
+              <span className="text-gray-400 text-[9px] font-black uppercase tracking-widest" title="Níveis anteriores desta turma">{pastLevels.join(' → ')} →</span>
+            )}
+          </span>
           <span className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[9px] font-black uppercase tracking-widest ${meta.pill}`}>
             <span className={`w-1.5 h-1.5 rounded-full ${meta.dot}`} />
             {meta.label}
@@ -162,9 +168,10 @@ const FolderCard: React.FC<{ turma: Turma; showOwner: boolean }> = ({ turma, sho
         </p>
         {showOwner && <p className="text-freedom-orange text-[10px] font-black uppercase tracking-widest mt-1">Teacher {turma.ownerName?.split(' ')[0]}</p>}
 
-        {/* Mini-mapa do caminho */}
+        {/* Mini-mapa do caminho do nível atual */}
         <div className="flex flex-wrap gap-[3px] mt-5" aria-hidden>
           {turma.slots.map((s, i) => {
+            if (slotLevel(turma, s) !== turma.level) return null;
             const st = slotState(s);
             return (
               <span key={s.id}
@@ -177,7 +184,7 @@ const FolderCard: React.FC<{ turma: Turma; showOwner: boolean }> = ({ turma, sho
 
         <div className="mt-auto pt-5">
           <div className="flex items-baseline justify-between text-[10px] font-black uppercase tracking-widest">
-            <span className="text-freedom-gray">{p.taught}/{p.total} aulas dadas</span>
+            <span className="text-freedom-gray">{p.taught}/{p.total} aulas do {turma.level} dadas</span>
             {p.planned > 0 && <span className="text-freedom-orange">{p.planned} {p.planned === 1 ? 'pronta' : 'prontas'}</span>}
           </div>
           <div className="h-1.5 bg-gray-100 rounded-full mt-2 overflow-hidden">
@@ -185,8 +192,8 @@ const FolderCard: React.FC<{ turma: Turma; showOwner: boolean }> = ({ turma, sho
           </div>
           <p className="text-[11px] font-bold text-gray-500 mt-3 truncate">
             {next
-              ? <>Próxima: <span className="text-freedom-gray">{p.nextIndex + 1}. {next.grammarTopic}</span></>
-              : <span className="text-green-600">🏁 Nível concluído</span>}
+              ? <>Próxima: <span className="text-freedom-gray">{p.nextNumber}. {next.grammarTopic}</span></>
+              : <span className="text-green-600">🏁 {turma.level} concluído</span>}
           </p>
         </div>
       </div>

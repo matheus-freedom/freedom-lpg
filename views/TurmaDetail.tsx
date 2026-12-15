@@ -4,51 +4,67 @@ import TurmaPath from '../components/TurmaPath';
 import SlotSheet from '../components/SlotSheet';
 import TurmaFormModal from '../components/TurmaFormModal';
 import ConfirmDialog from '../components/ConfirmDialog';
-import { LessonPlan, Turma, TurmaStatus, User } from '../types';
+import ExtraClassModal from '../components/ExtraClassModal';
+import { CEFRLevel, LessonPlan, Turma, TurmaStatus, User } from '../types';
 import {
-  advanceTurmaLevel, deleteTurma, getPlansByLevel, getTurma, setTurmaStatus,
+  deleteTurma, getPlansByLevel, getTurma, setTurmaStatus, startNextLevel,
 } from '../services/turmasService';
 import {
   STATUS_META, STATUS_ORDER, SAME_TOPIC_MIN, formatDateBR, formatTime, formatWeekdaysLong,
-  nextLevel, slotState, studentsLabel, suggestPlans, turmaProgress,
+  nextLevel, slotPositions, slotState, studentsLabel, suggestPlans, turmaLevels, turmaProgress,
 } from '../services/turmaHelpers';
 
 /**
  * Pasta de uma turma: cabeçalho com status e progresso, o caminho de
  * quadradinhos e o diário com as aulas já dadas.
+ *
+ * A pasta acompanha a turma por vários níveis: depois da chegada do nível
+ * atual há o botão esmaecido "Iniciar <próximo nível>", que acrescenta o
+ * caminho seguinte aqui mesmo.
  */
 interface TurmaDetailProps {
   user: User;
 }
+
+type PlansByLevel = Partial<Record<CEFRLevel, LessonPlan[]>>;
 
 const TurmaDetail: React.FC<TurmaDetailProps> = ({ user }) => {
   const { id } = useParams();
   const navigate = useNavigate();
   const [turma, setTurma] = useState<Turma | null>(null);
   const [notFound, setNotFound] = useState(false);
-  const [levelPlans, setLevelPlans] = useState<LessonPlan[] | null>(null);
+  const [plansByLevel, setPlansByLevel] = useState<PlansByLevel>({});
   const [selected, setSelected] = useState<number | null>(null);
+  const [insertAfter, setInsertAfter] = useState<number | null>(null);
+  const [levelFilter, setLevelFilter] = useState<CEFRLevel | 'all'>('all');
   const [editing, setEditing] = useState(false);
-  const [confirm, setConfirm] = useState<'delete' | 'advance' | null>(null);
+  const [confirm, setConfirm] = useState<'delete' | 'startNext' | null>(null);
   const [toast, setToast] = useState('');
 
-  // Carrega a turma e, em seguida, as aulas do nível (para sugestões).
+  // Carrega a aulas de um nível (para sugestões e para atualizar títulos/imagens).
+  const loadLevelPlans = (level: CEFRLevel) =>
+    getPlansByLevel(level).then(plans => setPlansByLevel(prev => ({ ...prev, [level]: plans })));
+
+  // Carrega a turma e, em seguida, as aulas de cada nível do caminho.
   useEffect(() => {
     if (!id) return;
     let alive = true;
     setTurma(null);
     setNotFound(false);
-    setLevelPlans(null);
+    setPlansByLevel({});
     setSelected(null);
+    setInsertAfter(null);
+    setLevelFilter('all');
     getTurma(id)
       .then(t => {
         if (!alive) return;
         if (!t) { setNotFound(true); return; }
         setTurma(t);
-        getPlansByLevel(t.level).then(p => { if (alive) setLevelPlans(p); });
+        turmaLevels(t).forEach(l => { loadLevelPlans(l); });
       })
       .catch(e => { console.error(e); if (alive) setNotFound(true); });
     return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
   // A mensagem de confirmação some sozinha depois de alguns segundos.
@@ -62,8 +78,9 @@ const TurmaDetail: React.FC<TurmaDetailProps> = ({ user }) => {
   // editada depois, mostramos a versão atual da biblioteca.
   const displayTurma = useMemo<Turma | null>(() => {
     if (!turma) return null;
-    if (!levelPlans) return turma;
-    const byId = new Map<string, LessonPlan>(levelPlans.map(p => [p.id, p] as [string, LessonPlan]));
+    const byId = new Map<string, LessonPlan>();
+    (Object.values(plansByLevel) as LessonPlan[][]).forEach(list => list.forEach(p => byId.set(p.id, p)));
+    if (byId.size === 0) return turma;
     return {
       ...turma,
       slots: turma.slots.map(s => {
@@ -73,18 +90,22 @@ const TurmaDetail: React.FC<TurmaDetailProps> = ({ user }) => {
         return { ...s, plan: { ...s.plan!, title: fresh.title || s.plan!.title, image } };
       }),
     };
-  }, [turma, levelPlans]);
+  }, [turma, plansByLevel]);
+
+  const positions = useMemo(() => (turma ? slotPositions(turma) : []), [turma]);
 
   // Quantas aulas prontas da biblioteca combinam com cada quadradinho vazio.
   const suggestionCounts = useMemo(() => {
     const counts: Record<string, number> = {};
-    if (!turma || !levelPlans) return counts;
-    turma.slots.forEach(s => {
-      if (slotState(s) !== 'vazia') return;
-      counts[s.id] = suggestPlans(levelPlans, turma.level, s.grammarTopic).filter(x => x.score >= SAME_TOPIC_MIN).length;
+    if (!turma) return counts;
+    turma.slots.forEach((s, i) => {
+      const level = positions[i]?.level;
+      const plans = level && plansByLevel[level];
+      if (!plans || slotState(s) !== 'vazia') return;
+      counts[s.id] = suggestPlans(plans, level, s.grammarTopic).filter(x => x.score >= SAME_TOPIC_MIN).length;
     });
     return counts;
-  }, [turma, levelPlans]);
+  }, [turma, plansByLevel, positions]);
 
   if (notFound) {
     return (
@@ -106,15 +127,19 @@ const TurmaDetail: React.FC<TurmaDetailProps> = ({ user }) => {
   }
 
   const canEdit = turma.ownerId === user.id;
-  const p = turmaProgress(turma);
+  const levels = turmaLevels(turma);
+  const multiLevel = levels.length > 1;
+  const p = turmaProgress(turma);                     // nível atual
   const next = p.nextIndex >= 0 ? displayTurma.slots[p.nextIndex] : null;
   const upLevel = nextLevel(turma.level);
   const plannedPct = p.total ? Math.round((p.planned / p.total) * 100) : 0;
+  const taughtAll = turma.slots.filter(s => s.taught).length;
+  const selectedLevel = selected !== null ? positions[selected]?.level : undefined;
 
   const diary = displayTurma.slots
-    .map((s, i) => ({ s, n: i + 1 }))
+    .map((s, i) => ({ s, i }))
     .filter(x => x.s.taught)
-    .sort((a, b) => (b.s.taughtAt || '').localeCompare(a.s.taughtAt || '') || b.n - a.n);
+    .sort((a, b) => (b.s.taughtAt || '').localeCompare(a.s.taughtAt || '') || b.i - a.i);
 
   const changeStatus = async (status: TurmaStatus) => {
     if (status === turma.status) return;
@@ -125,6 +150,35 @@ const TurmaDetail: React.FC<TurmaDetailProps> = ({ user }) => {
     } catch (e) {
       console.error(e);
       setToast('Não foi possível mudar o status. Verifique sua conexão.');
+    }
+  };
+
+  // "Iniciar A2": se ainda faltam aulas do nível atual, pede confirmação.
+  const handleStartNext = () => {
+    if (!upLevel) return;
+    if (p.taught < p.total) setConfirm('startNext');
+    else doStartNext();
+  };
+
+  const doStartNext = async () => {
+    try {
+      const updated = await startNextLevel(turma.id);
+      setConfirm(null);
+      setTurma(updated);
+      setLevelFilter('all');
+      loadLevelPlans(updated.level);
+      setToast(`Caminho do ${updated.level} criado. Boa jornada!`);
+      // Leva a tela até o primeiro quadradinho do nível novo.
+      const firstNew = updated.slots.find(s => s.level === updated.level);
+      if (firstNew) {
+        setTimeout(() => {
+          document.querySelector(`[data-slot-id="${firstNew.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 250);
+      }
+    } catch (e) {
+      console.error(e);
+      setConfirm(null);
+      setToast(e instanceof Error ? e.message : 'Não foi possível iniciar o próximo nível.');
     }
   };
 
@@ -141,6 +195,11 @@ const TurmaDetail: React.FC<TurmaDetailProps> = ({ user }) => {
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap mb-4">
               <span className="bg-freedom-orange text-white px-3 py-1 rounded-full text-[11px] font-black tracking-widest">{turma.level}</span>
+              {multiLevel && (
+                <span className="text-white/40 text-[10px] font-black uppercase tracking-widest">
+                  {levels.slice(0, -1).join(' → ')} →
+                </span>
+              )}
               {canEdit ? (
                 <div className="flex bg-white/5 border border-white/10 p-0.5 rounded-full">
                   {STATUS_ORDER.map(s => (
@@ -171,14 +230,15 @@ const TurmaDetail: React.FC<TurmaDetailProps> = ({ user }) => {
             {turma.notes && <p className="text-white/50 text-sm font-medium mt-4 max-w-2xl italic">"{turma.notes}"</p>}
 
             <div className="flex flex-wrap gap-2 mt-6">
+              {/* Elos antigos entre pastas de níveis diferentes (versão anterior) */}
               {turma.previousTurmaId && (
                 <Link to={`/turmas/${turma.previousTurmaId}`} className="bg-white/5 hover:bg-white/10 border border-white/10 px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-colors">
-                  ← Nível anterior
+                  ← Pasta do nível anterior
                 </Link>
               )}
               {turma.nextTurmaId && (
-                <Link to={`/turmas/${turma.nextTurmaId}`} className="bg-freedom-orange/90 hover:bg-freedom-orange px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-colors">
-                  Continua no {upLevel} →
+                <Link to={`/turmas/${turma.nextTurmaId}`} className="bg-white/5 hover:bg-white/10 border border-white/10 px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-colors">
+                  Pasta do nível seguinte →
                 </Link>
               )}
               {canEdit && (
@@ -186,11 +246,6 @@ const TurmaDetail: React.FC<TurmaDetailProps> = ({ user }) => {
                   <button type="button" onClick={() => setEditing(true)} className="bg-white/5 hover:bg-white/10 border border-white/10 px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-colors">
                     ✎ Editar turma
                   </button>
-                  {upLevel && !turma.nextTurmaId && (
-                    <button type="button" onClick={() => setConfirm('advance')} className="bg-white/5 hover:bg-white/10 border border-white/10 px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-colors">
-                      Avançar para o {upLevel} →
-                    </button>
-                  )}
                   <button type="button" onClick={() => setConfirm('delete')} className="px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest text-white/30 hover:text-red-400 transition-colors">
                     Excluir
                   </button>
@@ -222,7 +277,7 @@ const TurmaDetail: React.FC<TurmaDetailProps> = ({ user }) => {
             {next ? (
               <button type="button" onClick={() => setSelected(p.nextIndex)}
                 className="text-left bg-freedom-orange hover:bg-orange-500 rounded-3xl p-5 transition-colors shadow-lg shadow-orange-900/30 group">
-                <p className="text-white/70 text-[9px] font-black uppercase tracking-[0.25em]">Próxima aula · {p.nextIndex + 1}</p>
+                <p className="text-white/70 text-[9px] font-black uppercase tracking-[0.25em]">Próxima aula · {p.nextNumber}</p>
                 <p className="text-white font-extrabold text-lg leading-tight mt-1">{next.grammarTopic}</p>
                 <p className="text-white/80 text-[11px] font-bold mt-1 truncate">
                   {next.plan ? next.plan.title : 'Quadradinho vazio — clique para preparar'}
@@ -231,9 +286,14 @@ const TurmaDetail: React.FC<TurmaDetailProps> = ({ user }) => {
             ) : (
               <div className="bg-green-600 rounded-3xl p-5">
                 <p className="text-white font-extrabold text-lg">🏁 {turma.level} concluído!</p>
-                <p className="text-white/80 text-[11px] font-bold mt-1">
-                  {upLevel && !turma.nextTurmaId ? `Use "Avançar para o ${upLevel}" para abrir a próxima pasta.` : 'Todas as aulas do caminho foram dadas.'}
-                </p>
+                {upLevel && canEdit ? (
+                  <button type="button" onClick={handleStartNext}
+                    className="mt-3 bg-white text-green-700 px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-green-50 transition-colors">
+                    Iniciar {upLevel} →
+                  </button>
+                ) : (
+                  <p className="text-white/80 text-[11px] font-bold mt-1">Todas as aulas do caminho foram dadas.</p>
+                )}
               </div>
             )}
           </div>
@@ -244,10 +304,26 @@ const TurmaDetail: React.FC<TurmaDetailProps> = ({ user }) => {
       <section className="bg-white rounded-[2.5rem] border border-gray-100 shadow-sm p-5 sm:p-8 md:p-10 mb-10">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
           <div>
-            <h2 className="font-title text-lg text-freedom-gray uppercase tracking-tighter">Caminho do {turma.level}</h2>
+            <h2 className="font-title text-lg text-freedom-gray uppercase tracking-tighter">
+              {multiLevel ? 'Caminho da turma' : `Caminho do ${turma.level}`}
+            </h2>
             <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">
-              Sequência gramatical da Freedom · clique num quadradinho para preparar ou registrar a aula
+              {canEdit
+                ? 'Clique num quadradinho para preparar ou registrar a aula · use o + da estrada para inserir uma extra class'
+                : 'Sequência gramatical da Freedom'}
             </p>
+            {multiLevel && (
+              <div className="flex flex-wrap gap-1.5 mt-3">
+                {(['all', ...levels] as const).map(l => (
+                  <button key={l} type="button" onClick={() => setLevelFilter(l)}
+                    className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border transition-all ${
+                      levelFilter === l ? 'bg-freedom-gray text-white border-freedom-gray' : 'bg-white text-gray-400 border-gray-200 hover:border-gray-400'
+                    }`}>
+                    {l === 'all' ? 'Todos os níveis' : l}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[10px] font-bold text-gray-500">
             <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded border-2 border-green-500 bg-[#141414]" />Dada</span>
@@ -259,11 +335,14 @@ const TurmaDetail: React.FC<TurmaDetailProps> = ({ user }) => {
         </div>
 
         <TurmaPath
-          slots={displayTurma.slots}
-          level={turma.level}
+          turma={displayTurma}
           nextIndex={p.nextIndex}
           suggestionCounts={suggestionCounts}
+          canEdit={canEdit}
+          levelFilter={levelFilter}
           onSelect={setSelected}
+          onInsertAfter={setInsertAfter}
+          onStartNextLevel={handleStartNext}
         />
       </section>
 
@@ -279,13 +358,18 @@ const TurmaDetail: React.FC<TurmaDetailProps> = ({ user }) => {
           </p>
         ) : (
           <div className="bg-white rounded-3xl border border-gray-100 shadow-sm divide-y divide-gray-50">
-            {diary.map(({ s, n }) => (
-              <button key={s.id} type="button" onClick={() => setSelected(n - 1)}
+            {diary.map(({ s, i }) => (
+              <button key={s.id} type="button" onClick={() => setSelected(i)}
                 className="w-full flex items-center gap-4 px-5 py-3.5 text-left hover:bg-gray-50 transition-colors first:rounded-t-3xl last:rounded-b-3xl">
                 <span className="w-20 shrink-0 text-[11px] font-black text-freedom-gray">{s.taughtAt ? formatDateBR(s.taughtAt) : <span className="text-gray-300">sem data</span>}</span>
-                <span className="w-8 h-8 shrink-0 rounded-lg bg-green-50 text-green-700 text-xs font-black flex items-center justify-center">{n}</span>
+                <span className="shrink-0 min-w-[2rem] h-8 px-1.5 rounded-lg bg-green-50 text-green-700 text-xs font-black flex items-center justify-center">
+                  {multiLevel ? `${positions[i].level}·${positions[i].number}` : positions[i].number}
+                </span>
                 <span className="flex-1 min-w-0">
-                  <span className="block text-sm font-extrabold text-freedom-gray truncate">{s.grammarTopic}</span>
+                  <span className="block text-sm font-extrabold text-freedom-gray truncate">
+                    {s.grammarTopic}
+                    {s.isExtra && <span className="ml-2 text-[8px] font-black uppercase tracking-widest text-freedom-orange align-middle">Extra class</span>}
+                  </span>
                   <span className="block text-[11px] font-bold text-gray-400 truncate">
                     {s.plan ? s.plan.title : 'Dada fora do LPG'}{s.note ? ` · ${s.note}` : ''}
                   </span>
@@ -302,10 +386,22 @@ const TurmaDetail: React.FC<TurmaDetailProps> = ({ user }) => {
         turma={displayTurma}
         slotIndex={selected}
         canEdit={canEdit}
-        levelPlans={levelPlans}
+        levelPlans={selectedLevel ? plansByLevel[selectedLevel] ?? null : null}
         onClose={() => setSelected(null)}
         onTurmaUpdated={setTurma}
         onToast={setToast}
+      />
+
+      <ExtraClassModal
+        turma={turma}
+        afterIndex={insertAfter}
+        onClose={() => setInsertAfter(null)}
+        onInserted={(updated, newIndex) => {
+          setTurma(updated);
+          setInsertAfter(null);
+          setToast('Extra class inserida. Agora escolha como preenchê-la.');
+          if (newIndex >= 0) setSelected(newIndex);
+        }}
       />
 
       <TurmaFormModal
@@ -321,34 +417,23 @@ const TurmaDetail: React.FC<TurmaDetailProps> = ({ user }) => {
       />
 
       <ConfirmDialog
-        open={confirm === 'advance'}
-        title={`Avançar para o ${upLevel}?`}
+        open={confirm === 'startNext'}
+        title={`Iniciar o ${upLevel}?`}
         message={<>
-          A pasta <b>{turma.name} ({turma.level})</b> será marcada como <b>encerrada</b>, com o caminho guardado como histórico,
-          e uma pasta nova do <b>{upLevel}</b> será criada com os mesmos dias, horário e alunos.
-          {p.taught < p.total && <span className="block mt-3 text-amber-700">Atenção: ainda faltam {p.total - p.taught} aulas para concluir o {turma.level}.</span>}
+          Ainda faltam <b>{p.total - p.taught} {p.total - p.taught === 1 ? 'aula' : 'aulas'} do {turma.level}</b> sem registro.
+          O caminho do <b>{upLevel}</b> será criado depois da chegada do {turma.level}, e a turma passa a contar como {upLevel}.
+          <span className="block mt-3">As aulas do {turma.level} que faltam continuam no caminho e podem ser registradas depois.</span>
         </>}
-        confirmLabel={`Criar pasta do ${upLevel}`}
+        confirmLabel={`Iniciar ${upLevel}`}
         onClose={() => setConfirm(null)}
-        onConfirm={async () => {
-          try {
-            const created = await advanceTurmaLevel(turma);
-            setConfirm(null);
-            navigate(`/turmas/${created.id}`);
-            setToast(`Pasta do ${created.level} criada. Boa jornada!`);
-          } catch (e) {
-            console.error(e);
-            setConfirm(null);
-            setToast(e instanceof Error ? e.message : 'Não foi possível avançar de nível.');
-          }
-        }}
+        onConfirm={doStartNext}
       />
 
       <ConfirmDialog
         open={confirm === 'delete'}
         tone="danger"
         title="Excluir esta turma?"
-        message={<>A pasta <b>{turma.name}</b> e o registro das {p.taught} aulas dadas serão apagados para sempre. As aulas continuam na Freedom Library. Se a turma só parou, prefira marcar como <b>Trancada</b> ou <b>Encerrada</b>.</>}
+        message={<>A pasta <b>{turma.name}</b> e o registro das {taughtAll} aulas dadas serão apagados para sempre. As aulas continuam na Freedom Library. Se a turma só parou, prefira marcar como <b>Trancada</b> ou <b>Encerrada</b>.</>}
         confirmLabel="Excluir turma"
         onClose={() => setConfirm(null)}
         onConfirm={async () => {

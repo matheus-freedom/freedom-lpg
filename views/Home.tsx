@@ -103,7 +103,7 @@ const Home: React.FC<HomeProps> = ({ user }) => {
                   <div className="flex-1 min-w-0">
                     <Link to={`/turmas/${t.id}`} className="block font-extrabold text-freedom-gray tracking-tight truncate hover:text-freedom-orange">{t.name}</Link>
                     <p className="text-[11px] font-bold text-gray-500 truncate">
-                      {next ? <>Aula {p.nextIndex + 1} · {next.grammarTopic}</> : 'Nível concluído 🏁'}
+                      {next ? <>Aula {p.nextNumber} do {t.level} · {next.grammarTopic}</> : `${t.level} concluído 🏁`}
                     </p>
                     {next && (
                       next.plan ? (

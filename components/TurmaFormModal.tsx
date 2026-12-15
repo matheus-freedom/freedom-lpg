@@ -148,7 +148,7 @@ const TurmaFormModal: React.FC<TurmaFormModalProps> = ({ open, onClose, turma, o
       <div className="p-7 space-y-6">
         {/* Nível */}
         <div>
-          <FieldLabel missing={tried && missing.level} hint={editing ? 'O nível não muda depois de criada. Para seguir para o próximo nível, use "Avançar de nível" na pasta da turma — assim o caminho deste nível fica guardado.' : undefined}>
+          <FieldLabel missing={tried && missing.level} hint={editing ? 'O nível não muda por aqui. Para seguir para o próximo, use o botão "Iniciar" depois da linha de chegada no caminho da turma; o caminho deste nível continua guardado na mesma pasta.' : undefined}>
             Nível CEFR
           </FieldLabel>
           <div className="grid grid-cols-5 gap-1.5">

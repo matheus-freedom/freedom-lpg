@@ -107,7 +107,7 @@ export const newId = (prefix: string): string => {
  */
 export const buildPathForLevel = (level: CEFRLevel, startAt = 0): TurmaSlot[] =>
   GRAMMAR_CURRICULUM[level].map((topic, i) => {
-    const slot: TurmaSlot = { id: newId('s'), grammarTopic: topic, curriculumIndex: i };
+    const slot: TurmaSlot = { id: newId('s'), level, grammarTopic: topic, curriculumIndex: i };
     if (i < startAt) {
       slot.taught = true;
       slot.outsideLpg = true;
@@ -120,27 +120,78 @@ export type SlotState = 'vazia' | 'planejada' | 'dada';
 export const slotState = (slot: TurmaSlot): SlotState =>
   slot.taught ? 'dada' : slot.plan ? 'planejada' : 'vazia';
 
+// ── Vários níveis na mesma pasta ──────────────────────────────
+// Turmas criadas antes desta versão não têm `levels` nem `slot.level`:
+// para elas, o caminho inteiro pertence ao nível da turma.
+
+/** Níveis do caminho, na ordem em que a turma passou por eles. */
+export const turmaLevels = (turma: Pick<Turma, 'level' | 'levels'>): CEFRLevel[] =>
+  turma.levels && turma.levels.length ? turma.levels : [turma.level];
+
+/** Nível a que um quadradinho pertence. */
+export const slotLevel = (turma: Pick<Turma, 'level' | 'levels'>, slot: TurmaSlot): CEFRLevel =>
+  slot.level || turmaLevels(turma)[0];
+
+/** Preenche `levels` e `slot.level` quando faltam (turmas antigas). */
+export const normalizeTurma = (turma: Turma): Turma => {
+  const levels = turmaLevels(turma);
+  return {
+    ...turma,
+    levels,
+    slots: (turma.slots || []).map(s => (s.level ? s : { ...s, level: levels[0] })),
+  };
+};
+
+export interface SlotPosition {
+  level: CEFRLevel;
+  number: number;       // posição dentro do nível, começando em 1 ("Aula 3 do A2")
+  total: number;        // quadradinhos daquele nível
+  isLevelStart: boolean;
+}
+
+/** Numeração de cada quadradinho dentro do seu nível. */
+export const slotPositions = (turma: Pick<Turma, 'level' | 'levels' | 'slots'>): SlotPosition[] => {
+  const counts: Partial<Record<CEFRLevel, number>> = {};
+  turma.slots.forEach(s => { const l = slotLevel(turma, s); counts[l] = (counts[l] || 0) + 1; });
+  const seen: Partial<Record<CEFRLevel, number>> = {};
+  return turma.slots.map(s => {
+    const level = slotLevel(turma, s);
+    const number = (seen[level] = (seen[level] || 0) + 1);
+    return { level, number, total: counts[level] || 0, isLevelStart: number === 1 };
+  });
+};
+
 export interface TurmaProgress {
+  level: CEFRLevel;     // nível medido (o atual, por padrão)
   total: number;
   taught: number;
   planned: number;      // com aula escolhida, ainda não dada
   empty: number;
-  nextIndex: number;    // índice do próximo quadradinho não dado (-1 = nível concluído)
+  nextIndex: number;    // índice (no caminho inteiro) do próximo quadradinho não dado do nível; -1 = nível concluído
+  nextNumber: number;   // o mesmo, numerado dentro do nível (0 quando concluído)
   percent: number;      // 0–100, aulas dadas
 }
 
-export const turmaProgress = (turma: Pick<Turma, 'slots'>): TurmaProgress => {
-  const slots = turma.slots || [];
-  const taught = slots.filter(s => s.taught).length;
-  const planned = slots.filter(s => !s.taught && s.plan).length;
-  const nextIndex = slots.findIndex(s => !s.taught);
+/** Progresso de um nível da turma — por padrão, o nível atual. */
+export const turmaProgress = (
+  turma: Pick<Turma, 'level' | 'levels' | 'slots'>,
+  level: CEFRLevel = turma.level,
+): TurmaProgress => {
+  const all = turma.slots || [];
+  const inLevel = all.filter(s => slotLevel(turma, s) === level);
+  const taught = inLevel.filter(s => s.taught).length;
+  const planned = inLevel.filter(s => !s.taught && s.plan).length;
+  const nextIndex = all.findIndex(s => slotLevel(turma, s) === level && !s.taught);
+  const nextNumber = nextIndex >= 0 ? inLevel.indexOf(all[nextIndex]) + 1 : 0;
   return {
-    total: slots.length,
+    level,
+    total: inLevel.length,
     taught,
     planned,
-    empty: slots.length - taught - planned,
+    empty: inLevel.length - taught - planned,
     nextIndex,
-    percent: slots.length ? Math.round((taught / slots.length) * 100) : 0,
+    nextNumber,
+    percent: inLevel.length ? Math.round((taught / inLevel.length) * 100) : 0,
   };
 };
 

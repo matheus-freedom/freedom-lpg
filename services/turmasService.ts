@@ -1,11 +1,11 @@
 import { db, auth } from './firebase';
 import {
   collection, doc, getDoc, getDocs, query, where, setDoc, updateDoc,
-  deleteDoc, runTransaction, writeBatch, deleteField,
+  deleteDoc, runTransaction, deleteField,
 } from 'firebase/firestore';
 import { CEFRLevel, LessonPlan, StudentCount, Turma, TurmaSlot, TurmaSlotPlan, TurmaStatus, Weekday } from '../types';
 import { getSavedPlans } from './storageService';
-import { buildPathForLevel, buildTurmaName, newId, nextLevel, sortTurmas, sortWeekdays, todayISO } from './turmaHelpers';
+import { buildPathForLevel, buildTurmaName, newId, nextLevel, normalizeTurma, sortTurmas, sortWeekdays, todayISO, turmaLevels } from './turmaHelpers';
 
 /**
  * ─── Minhas Turmas · acesso ao Firestore ───────────────────────────────────
@@ -27,7 +27,9 @@ const PLANS = 'plans';
 // O "vai e volta" pelo JSON remove todos eles de uma vez.
 const clean = <T,>(obj: T): T => JSON.parse(JSON.stringify(obj));
 
-const fromSnap = (id: string, data: any): Turma => ({ ...data, id, slots: data.slots || [] } as Turma);
+// Toda turma lida do banco passa por normalizeTurma: turmas criadas antes
+// do caminho com vários níveis ganham `levels` e `slot.level` na leitura.
+const fromSnap = (id: string, data: any): Turma => normalizeTurma({ ...data, id, slots: data.slots || [] } as Turma);
 
 const getOwnerName = async (uid: string): Promise<string> => {
   try {
@@ -90,6 +92,7 @@ export const createTurma = async (input: TurmaInput, startAt = 0): Promise<Turma
     name: input.autoName ? buildTurmaName(weekdays, input.time) : input.name.trim(),
     notes: input.notes?.trim() || undefined,
     startDate: input.startDate || undefined,
+    levels: [input.level],
     slots: buildPathForLevel(input.level, startAt),
     createdAt: now,
     updatedAt: now,
@@ -130,44 +133,6 @@ export const deleteTurma = async (turma: Turma): Promise<void> => {
   if (turma.nextTurmaId) {
     updateDoc(doc(db, TURMAS, turma.nextTurmaId), { previousTurmaId: deleteField() }).catch(() => {});
   }
-};
-
-/**
- * A turma terminou o nível e segue com os mesmos alunos no próximo.
- * Encerra esta pasta (o caminho fica guardado como histórico) e cria a do
- * próximo nível com os mesmos dias, horário e número de alunos.
- */
-export const advanceTurmaLevel = async (turma: Turma): Promise<Turma> => {
-  const level = nextLevel(turma.level);
-  if (!level) throw new Error('A turma já está no último nível (C1).');
-  const user = auth.currentUser;
-  if (!user) throw new Error('Usuário não autenticado');
-
-  const now = Date.now();
-  const next: Turma = {
-    id: newId('t'),
-    ownerId: turma.ownerId,
-    ownerName: turma.ownerName,
-    name: turma.name,
-    autoName: turma.autoName,
-    level,
-    weekdays: turma.weekdays,
-    time: turma.time,
-    studentCount: turma.studentCount,
-    status: 'ativa',
-    startDate: todayISO(),
-    notes: turma.notes,
-    slots: buildPathForLevel(level),
-    previousTurmaId: turma.id,
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  const batch = writeBatch(db);
-  batch.set(doc(db, TURMAS, next.id), clean(next));
-  batch.update(doc(db, TURMAS, turma.id), { status: 'encerrada', nextTurmaId: next.id, updatedAt: now });
-  await batch.commit();
-  return next;
 };
 
 // ── O caminho (quadradinhos) ─────────────────────────────────
@@ -236,21 +201,28 @@ export const setSlotNote = (turmaId: string, slotId: string, note: string) =>
   });
 
 /**
- * Acrescenta um quadradinho logo depois de `afterSlotId`.
- * Sem `topic`, repete o tema do quadradinho de referência (mais uma aula
- * do mesmo assunto). Com `topic`, é uma aula de tema livre (revisão, prova...).
+ * Insere uma "extra class" logo depois de `afterSlotId` (é o botão "+" da
+ * estrada entre duas aulas). Ela pertence ao mesmo nível da aula anterior.
+ *  - sem `topic`: reforço — mais uma aula do mesmo tema da aula anterior;
+ *  - com `topic`: tema fora do cronograma (revisão, prova, tema de outro nível...).
+ * Devolve a turma atualizada e o id do quadradinho novo.
  */
-export const addExtraSlot = (turmaId: string, afterSlotId: string, topic?: string) =>
-  mutateSlots(turmaId, slots => {
+export const insertExtraClass = async (turmaId: string, afterSlotId: string, topic?: string) => {
+  const id = newId('s');
+  const turma = await mutateSlots(turmaId, slots => {
     const ref = findSlot(slots, afterSlotId);
+    const custom = topic?.trim();
     const extra: TurmaSlot = {
-      id: newId('s'),
-      grammarTopic: topic?.trim() || ref.grammarTopic,
-      curriculumIndex: topic?.trim() ? null : ref.curriculumIndex,
+      id,
+      level: ref.level,
+      grammarTopic: custom || ref.grammarTopic,
+      curriculumIndex: custom ? null : ref.curriculumIndex,
       isExtra: true,
     };
     slots.splice(slots.indexOf(ref) + 1, 0, extra);
   });
+  return { turma, slotId: id };
+};
 
 /** Só quadradinhos extras podem sair — os da sequência oficial ficam. */
 export const removeExtraSlot = (turmaId: string, slotId: string) =>
@@ -259,6 +231,29 @@ export const removeExtraSlot = (turmaId: string, slotId: string) =>
     if (!slot.isExtra) throw new Error('Os temas da sequência oficial não podem ser removidos.');
     return slots.filter(s => s.id !== slotId);
   });
+
+/**
+ * "Iniciar A2": acrescenta o caminho do próximo nível depois da linha de
+ * chegada do nível atual, na MESMA pasta. O caminho anterior continua lá,
+ * inclusive com as aulas que ficaram por dar (podem ser registradas depois).
+ */
+export const startNextLevel = async (turmaId: string): Promise<Turma> => {
+  const ref = doc(db, TURMAS, turmaId);
+  return runTransaction(db, async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error('Turma não encontrada.');
+    const current = fromSnap(snap.id, snap.data());
+    const levels = turmaLevels(current);
+    const next = nextLevel(current.level);
+    if (!next) throw new Error('A turma já está no último nível (C1).');
+    if (levels.includes(next)) throw new Error(`O caminho do ${next} já existe nesta turma.`);
+    const slots = [...current.slots, ...buildPathForLevel(next)];
+    const updatedAt = Date.now();
+    const newLevels = [...levels, next];
+    tx.update(ref, { level: next, levels: newLevels, slots: clean(slots), updatedAt });
+    return { ...current, level: next, levels: newLevels, slots, updatedAt };
+  });
+};
 
 // ── Aulas da biblioteca (para sugestões e importação) ──────────
 // Guardamos o resultado por alguns minutos: abrir vários quadradinhos

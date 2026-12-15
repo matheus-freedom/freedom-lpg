@@ -3,11 +3,11 @@ import { useNavigate } from 'react-router-dom';
 import Modal from './Modal';
 import { CEFRLevel, FromTurmaState, LessonPlan, Turma, TurmaSlotPrefill, TurmaSlotPlan } from '../types';
 import {
-  slotState, suggestPlans, planToSlotPlan, todayISO, formatDateBR, SAME_TOPIC_MIN,
+  slotState, slotPositions, turmaLevels, suggestPlans, planToSlotPlan, todayISO, formatDateBR, SAME_TOPIC_MIN,
 } from '../services/turmaHelpers';
 import {
   assignPlanToSlot, removePlanFromSlot, markSlotTaught, unmarkSlotTaught, setSlotNote,
-  addExtraSlot, removeExtraSlot, getPlansByLevel, getAllPlansCached,
+  removeExtraSlot, getPlansByLevel, getAllPlansCached,
 } from '../services/turmasService';
 
 /**
@@ -20,13 +20,16 @@ import {
  *
  * Quadradinho com aula → abrir, apresentar, marcar como dada, trocar.
  * Quadradinho dado → data da aula, desmarcar.
+ *
+ * Extra classes são inseridas pelo botão "+" da estrada (ExtraClassModal);
+ * aqui só dá para removê-las.
  */
 
 interface SlotSheetProps {
   turma: Turma;
   slotIndex: number | null;
   canEdit: boolean;
-  /** Aulas do nível da turma, carregadas pela página (null = ainda carregando). */
+  /** Aulas do nível DESTE quadradinho, carregadas pela página (null = ainda carregando). */
   levelPlans: LessonPlan[] | null;
   onClose: () => void;
   onTurmaUpdated: (turma: Turma) => void;
@@ -57,8 +60,6 @@ const SlotSheet: React.FC<SlotSheetProps> = ({
   const [error, setError] = useState('');
   const [taughtDate, setTaughtDate] = useState(todayISO());
   const [note, setNote] = useState('');
-  const [extraTopic, setExtraTopic] = useState('');
-  const [showExtraInput, setShowExtraInput] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
 
   const slot = slotIndex !== null ? turma.slots[slotIndex] : null;
@@ -72,22 +73,26 @@ const SlotSheet: React.FC<SlotSheetProps> = ({
     setError('');
     setTaughtDate(slot?.taughtAt || todayISO());
     setNote(slot?.note || '');
-    setExtraTopic('');
-    setShowExtraInput(false);
     setConfirmRemove(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slot?.id]);
 
+  // Numeração de cada quadradinho dentro do seu nível ("Aula 3 do A2").
+  const positions = useMemo(() => slotPositions(turma), [turma]);
+  const multiLevel = turmaLevels(turma).length > 1;
+
   // Onde cada aula já está sendo usada nesta turma (para avisar duplicidade).
   const usedAt = useMemo(() => {
-    const map: Record<string, number> = {};
-    turma.slots.forEach((s, i) => { if (s.plan) map[s.plan.id] = i + 1; });
+    const map: Record<string, string> = {};
+    turma.slots.forEach((s, i) => {
+      if (s.plan) map[s.plan.id] = multiLevel ? `${positions[i].number} do ${positions[i].level}` : String(positions[i].number);
+    });
     return map;
-  }, [turma.slots]);
+  }, [turma.slots, positions, multiLevel]);
 
   if (!slot || slotIndex === null) return <Modal open={false} onClose={onClose}>{null}</Modal>;
 
-  const number = slotIndex + 1;
+  const { number, total, level } = positions[slotIndex];
   const state = slotState(slot);
   const fromTurma: FromTurmaState = { turmaId: turma.id, turmaName: turma.name, slotNumber: number };
   const showOptions = canEdit && (state === 'vazia' || replacing || (state === 'dada' && !slot.plan));
@@ -124,15 +129,15 @@ const SlotSheet: React.FC<SlotSheetProps> = ({
       turmaName: turma.name,
       slotId: slot.id,
       slotNumber: number,
-      level: turma.level,
+      level,
       grammarTopic: slot.grammarTopic,
       studentCount: turma.studentCount,
     };
     navigate('/quick-generate', { state: { turmaSlot: prefill } });
   };
 
-  const sameTopicCount = levelPlans ? suggestPlans(levelPlans, turma.level, slot.grammarTopic).filter(s => s.score >= SAME_TOPIC_MIN).length : null;
-  const relatedCount = levelPlans ? suggestPlans(levelPlans, turma.level, slot.grammarTopic).length : null;
+  const sameTopicCount = levelPlans ? suggestPlans(levelPlans, level, slot.grammarTopic).filter(s => s.score >= SAME_TOPIC_MIN).length : null;
+  const relatedCount = levelPlans ? suggestPlans(levelPlans, level, slot.grammarTopic).length : null;
 
   return (
     <Modal open={open} onClose={busy ? () => {} : onClose} maxWidth="max-w-3xl" label={`Aula ${number}`}>
@@ -147,14 +152,14 @@ const SlotSheet: React.FC<SlotSheetProps> = ({
         {!slot.plan?.image && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_10%_0%,rgba(247,147,30,0.25),transparent_60%)]" />}
         <div className="relative pr-10">
           <p className="text-freedom-orange text-[10px] font-black uppercase tracking-[0.3em]">
-            Aula {number} de {turma.slots.length} · {turma.level} · {turma.name}
+            Aula {number} de {total} · {level} · {turma.name}
           </p>
           <h2 className="text-2xl md:text-3xl font-extrabold tracking-tight leading-tight mt-2">{slot.grammarTopic}</h2>
           <div className="flex flex-wrap items-center gap-2 mt-3">
             <StatePill state={state} outside={!!slot.outsideLpg && !slot.plan} />
-            {slot.isExtra && <span className="bg-white/10 text-white/80 px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-widest">Aula extra</span>}
+            {slot.isExtra && <span className="bg-white/10 text-white/80 px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-widest">Extra class</span>}
             {slot.curriculumIndex !== null && (
-              <span className="text-white/40 text-[10px] font-bold">Tema {slot.curriculumIndex + 1} da sequência {turma.level}</span>
+              <span className="text-white/40 text-[10px] font-bold">Tema {slot.curriculumIndex + 1} da sequência {level}</span>
             )}
           </div>
         </div>
@@ -257,16 +262,16 @@ const SlotSheet: React.FC<SlotSheetProps> = ({
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <OptionCard icon="⚡" title="Gerar Quick Lesson"
-                    desc={`Abre o Quick Lesson já com ${turma.level}, ${turma.studentCount} ${turma.studentCount === 1 ? 'aluno' : 'alunos'} e o tema "${slot.grammarTopic}".`}
+                    desc={`Abre o Quick Lesson já com ${level}, ${turma.studentCount} ${turma.studentCount === 1 ? 'aluno' : 'alunos'} e o tema "${slot.grammarTopic}".`}
                     onClick={goQuickLesson} highlight />
                   <OptionCard icon="📚" title="Importar da Freedom Library"
                     desc="Escolha qualquer aula da biblioteca, sua ou de outro teacher."
                     onClick={() => setView('library')} />
                   <OptionCard icon="💡" title="Ver sugestões"
                     desc={sameTopicCount === null ? 'Buscando aulas deste tema…'
-                      : sameTopicCount > 0 ? `${sameTopicCount} ${sameTopicCount === 1 ? 'aula pronta' : 'aulas prontas'} de ${slot.grammarTopic} no ${turma.level}.`
-                      : relatedCount ? `${relatedCount} ${relatedCount === 1 ? 'aula parecida' : 'aulas parecidas'} no ${turma.level}.`
-                      : `Ainda não há aulas deste tema no ${turma.level}.`}
+                      : sameTopicCount > 0 ? `${sameTopicCount} ${sameTopicCount === 1 ? 'aula pronta' : 'aulas prontas'} de ${slot.grammarTopic} no ${level}.`
+                      : relatedCount ? `${relatedCount} ${relatedCount === 1 ? 'aula parecida' : 'aulas parecidas'} no ${level}.`
+                      : `Ainda não há aulas deste tema no ${level}.`}
                     badge={sameTopicCount ? String(sameTopicCount) : undefined}
                     onClick={() => setView('suggestions')} />
                 </div>
@@ -293,38 +298,18 @@ const SlotSheet: React.FC<SlotSheetProps> = ({
                   {state === 'dada' && slot.plan && !replacing && (
                     <LinkButton disabled={busy} onClick={() => setReplacing(true)}>⇄ Trocar aula</LinkButton>
                   )}
-                  <LinkButton disabled={busy} onClick={() => run(() => addExtraSlot(turma.id, slot.id), `Mais uma aula de ${slot.grammarTopic} adicionada depois da aula ${number}`)}>
-                    + Mais uma aula deste tema
-                  </LinkButton>
-                  <LinkButton disabled={busy} onClick={() => setShowExtraInput(v => !v)}>+ Aula extra de tema livre</LinkButton>
                   {slot.isExtra && (
-                    <LinkButton danger disabled={busy} onClick={() => setConfirmRemove(true)}>Remover este quadradinho</LinkButton>
+                    <LinkButton danger disabled={busy} onClick={() => setConfirmRemove(true)}>Remover esta extra class</LinkButton>
                   )}
                 </div>
 
-                {showExtraInput && (
-                  <div className="flex gap-2 animate-fadeIn">
-                    <input autoFocus value={extraTopic} onChange={e => setExtraTopic(e.target.value)}
-                      placeholder="Ex.: Review lesson, Mid-term test, Question tags…"
-                      className="flex-1 p-2.5 border-2 border-gray-200 rounded-xl text-sm font-medium outline-none focus:border-freedom-orange" />
-                    <button type="button" disabled={busy || !extraTopic.trim()}
-                      onClick={async () => {
-                        const ok = await run(() => addExtraSlot(turma.id, slot.id, extraTopic), `Aula extra "${extraTopic.trim()}" adicionada depois da aula ${number}`);
-                        if (ok) { setExtraTopic(''); setShowExtraInput(false); }
-                      }}
-                      className="px-4 rounded-xl bg-freedom-gray text-white text-[10px] font-black uppercase tracking-widest disabled:opacity-40">
-                      Adicionar
-                    </button>
-                  </div>
-                )}
-
                 {confirmRemove && (
                   <div className="bg-red-50 border border-red-200 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center gap-3 animate-fadeIn">
-                    <p className="flex-1 text-red-700 text-xs font-bold">Remover a aula extra {number} do caminho? A aula em si continua na biblioteca.</p>
+                    <p className="flex-1 text-red-700 text-xs font-bold">Remover a extra class {number} do caminho? A aula em si continua na biblioteca.</p>
                     <div className="flex gap-2">
                       <button type="button" onClick={() => setConfirmRemove(false)} className="px-3 py-2 text-[10px] font-black uppercase tracking-widest text-gray-500">Cancelar</button>
                       <button type="button" disabled={busy}
-                        onClick={async () => { const ok = await run(() => removeExtraSlot(turma.id, slot.id), `Aula extra removida`); if (ok) onClose(); }}
+                        onClick={async () => { const ok = await run(() => removeExtraSlot(turma.id, slot.id), `Extra class removida`); if (ok) onClose(); }}
                         className="px-3 py-2 rounded-lg bg-red-500 text-white text-[10px] font-black uppercase tracking-widest">Remover</button>
                     </div>
                   </div>
@@ -352,7 +337,7 @@ const SlotSheet: React.FC<SlotSheetProps> = ({
 
         {view === 'library' && (
           <LibraryPicker
-            turmaLevel={turma.level}
+            turmaLevel={level}
             levelPlans={levelPlans}
             usedAt={usedAt}
             busy={busy}
@@ -363,7 +348,7 @@ const SlotSheet: React.FC<SlotSheetProps> = ({
 
         {view === 'suggestions' && (
           <SuggestionsList
-            level={turma.level}
+            level={level}
             topic={slot.grammarTopic}
             levelPlans={levelPlans}
             usedAt={usedAt}
@@ -410,7 +395,7 @@ const LinkButton: React.FC<{ onClick: () => void; children: React.ReactNode; dis
   </button>
 );
 
-const LessonRow: React.FC<{ plan: LessonPlan; usedAt?: number; busy: boolean; onPick: () => void; tag?: string }> = ({ plan, usedAt, busy, onPick, tag }) => (
+const LessonRow: React.FC<{ plan: LessonPlan; usedAt?: string; busy: boolean; onPick: () => void; tag?: string }> = ({ plan, usedAt, busy, onPick, tag }) => (
   <div className="flex items-center gap-3 p-2.5 rounded-2xl border border-gray-100 hover:border-orange-200 hover:bg-orange-50/30 transition-colors">
     <div className="w-12 h-16 shrink-0 rounded-xl overflow-hidden bg-gradient-to-br from-gray-700 to-black">
       {plan.illustrationImage
@@ -453,7 +438,7 @@ const Spinner = () => (
 const LibraryPicker: React.FC<{
   turmaLevel: CEFRLevel;
   levelPlans: LessonPlan[] | null;
-  usedAt: Record<string, number>;
+  usedAt: Record<string, string>;
   busy: boolean;
   onBack: () => void;
   onPick: (plan: LessonPlan) => void;
@@ -522,7 +507,7 @@ const SuggestionsList: React.FC<{
   level: CEFRLevel;
   topic: string;
   levelPlans: LessonPlan[] | null;
-  usedAt: Record<string, number>;
+  usedAt: Record<string, string>;
   busy: boolean;
   onBack: () => void;
   onPick: (plan: LessonPlan) => void;
