@@ -3,7 +3,21 @@ import React, { useState, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { LessonPlan, User } from '../types';
 import FredGuide from '../components/FredGuide';
+import FavoriteButton from '../components/FavoriteButton';
 import { getSavedPlans, deletePlanSafely, isPlanOwnedBy } from '../services/storageService';
+import { getFavoritePlanIds, setPlanFavorite } from '../services/favoritesService';
+
+// As três "pastas" da biblioteca e como cada uma aparece no endereço
+// (#/history, #/history?aulas=minhas, #/history?aulas=favoritas).
+type OwnershipFilter = 'ALL' | 'MINE' | 'FAV';
+const FILTER_TO_PARAM: Record<OwnershipFilter, string | null> = { ALL: null, MINE: 'minhas', FAV: 'favoritas' };
+const paramToFilter = (value: string | null): OwnershipFilter =>
+  value === 'minhas' ? 'MINE' : value === 'favoritas' ? 'FAV' : 'ALL';
+const FOLDERS: { id: OwnershipFilter; label: string }[] = [
+  { id: 'ALL', label: 'Banco Global' },
+  { id: 'MINE', label: 'Minhas Aulas' },
+  { id: 'FAV', label: 'Favoritos' },
+];
 
 // O professor logado vem do App.tsx (lido do Firebase Auth), igual à Home
 // e às Turmas. Antes esta tela lia localStorage('freedom_user'), que ficou
@@ -23,28 +37,69 @@ const History: React.FC<HistoryProps> = ({ user }) => {
   const [levelFilter, setLevelFilter] = useState<string>('ALL');
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
 
-  // "Banco Global" x "Minhas Aulas" fica guardado no endereço
-  // (#/history?aulas=minhas). Assim, quando o professor abre uma aula e
-  // volta, continua vendo as aulas dele, em vez de cair de novo no banco
-  // global. O replace evita criar uma entrada no histórico a cada clique.
+  // A pasta escolhida (Banco Global / Minhas Aulas / Favoritos) fica
+  // guardada no endereço. Assim, quando o professor abre uma aula e volta,
+  // continua na mesma pasta, em vez de cair de novo no banco global.
+  // O replace evita criar uma entrada no histórico a cada clique.
   const [searchParams, setSearchParams] = useSearchParams();
-  const ownershipFilter: 'ALL' | 'MINE' = searchParams.get('aulas') === 'minhas' ? 'MINE' : 'ALL';
-  const setOwnershipFilter = (value: 'ALL' | 'MINE') => {
+  const ownershipFilter = paramToFilter(searchParams.get('aulas'));
+  const setOwnershipFilter = (value: OwnershipFilter) => {
     const next = new URLSearchParams(searchParams);
-    if (value === 'MINE') next.set('aulas', 'minhas');
+    const param = FILTER_TO_PARAM[value];
+    if (param) next.set('aulas', param);
     else next.delete('aulas');
     setSearchParams(next, { replace: true });
   };
 
+  // Ids das aulas favoritas do professor logado. Um Set responde
+  // "esta aula é favorita?" na hora, mesmo com centenas de cards.
+  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(new Set());
+  const [favoriteError, setFavoriteError] = useState('');
+
   useEffect(() => {
     const fetchData = async () => {
       setLoading(true);
-      const savedPlans = await getSavedPlans();
+      // As duas buscas saem juntas (Promise.all), em vez de uma esperar a outra.
+      const [savedPlans, favIds] = await Promise.all([
+        getSavedPlans(),
+        user.id ? getFavoritePlanIds(user.id) : Promise.resolve([] as string[]),
+      ]);
       setPlans(savedPlans);
+      setFavoriteIds(new Set(favIds));
       setLoading(false);
     };
     fetchData();
-  }, []);
+  }, [user.id]);
+
+  // Clique no coração. O coração muda NA HORA (atualização "otimista") e a
+  // gravação no Firebase acontece em seguida. Se a gravação falhar, o
+  // coração volta ao que era e aparece um aviso — assim a tela nunca
+  // mostra um favorito que não foi salvo.
+  const toggleFavorite = async (planId: string) => {
+    if (!user.id) return;
+    const willBeFavorite = !favoriteIds.has(planId);
+    const apply = (favorite: boolean) =>
+      setFavoriteIds(prev => {
+        const next = new Set(prev);
+        if (favorite) next.add(planId);
+        else next.delete(planId);
+        return next;
+      });
+
+    apply(willBeFavorite);
+    const ok = await setPlanFavorite(user.id, planId, willBeFavorite);
+    if (!ok) {
+      apply(!willBeFavorite);
+      setFavoriteError('Não foi possível salvar o favorito. Verifique sua conexão e tente de novo.');
+    }
+  };
+
+  // O aviso de erro some sozinho depois de 4 segundos.
+  useEffect(() => {
+    if (!favoriteError) return;
+    const timer = setTimeout(() => setFavoriteError(''), 4000);
+    return () => clearTimeout(timer);
+  }, [favoriteError]);
 
   useEffect(() => {
     let result = plans;
@@ -52,6 +107,11 @@ const History: React.FC<HistoryProps> = ({ user }) => {
     // Filter by ownership — pelo uid do professor, não pelo nome.
     if (ownershipFilter === 'MINE') {
       result = result.filter(p => isPlanOwnedBy(p, user.id));
+    }
+
+    // Favoritos: só as aulas cujo id está na lista do professor.
+    if (ownershipFilter === 'FAV') {
+      result = result.filter(p => favoriteIds.has(p.id));
     }
 
     if (searchTerm) {
@@ -71,7 +131,11 @@ const History: React.FC<HistoryProps> = ({ user }) => {
     }
 
     setFilteredPlans(result);
-  }, [plans, searchTerm, levelFilter, typeFilter, ownershipFilter, user.id]);
+  }, [plans, searchTerm, levelFilter, typeFilter, ownershipFilter, user.id, favoriteIds]);
+
+  // Quantas favoritas existem de fato no acervo (ids de aulas apagadas
+  // não contam). Usado para escolher a mensagem da pasta vazia.
+  const favoritesInLibrary = plans.filter(p => favoriteIds.has(p.id)).length;
 
   const deletePlan = async (id: string, e: React.MouseEvent) => {
     e.preventDefault();
@@ -93,20 +157,20 @@ const History: React.FC<HistoryProps> = ({ user }) => {
           </h1>
           <p className="text-gray-400 font-bold text-xs uppercase tracking-widest mt-2">Banco de Dados Global da Escola</p>
         </div>
-        <div className="flex gap-4">
+        {/* flex-wrap: no celular, o botão "+ Nova Aula" desce para a linha de
+            baixo em vez de empurrar as pastas para fora da tela. */}
+        <div className="flex flex-wrap gap-4">
           <div className="flex bg-gray-100 p-1 rounded-2xl shadow-inner border border-gray-200">
-            <button
-              onClick={() => setOwnershipFilter('ALL')}
-              className={`px-6 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${ownershipFilter === 'ALL' ? 'bg-white text-freedom-orange shadow-md' : 'text-gray-400 hover:text-gray-600'}`}
-            >
-              Banco Global
-            </button>
-            <button
-              onClick={() => setOwnershipFilter('MINE')}
-              className={`px-6 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${ownershipFilter === 'MINE' ? 'bg-white text-freedom-orange shadow-md' : 'text-gray-400 hover:text-gray-600'}`}
-            >
-              Minhas Aulas
-            </button>
+            {FOLDERS.map(folder => (
+              <button
+                key={folder.id}
+                onClick={() => setOwnershipFilter(folder.id)}
+                aria-pressed={ownershipFilter === folder.id}
+                className={`px-3 sm:px-6 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest whitespace-nowrap transition-all ${ownershipFilter === folder.id ? 'bg-white text-freedom-orange shadow-md' : 'text-gray-400 hover:text-gray-600'}`}
+              >
+                {folder.label}
+              </button>
+            ))}
           </div>
           <Link to="/quick-generate" className="bg-freedom-orange text-white px-8 py-3 rounded-2xl font-black text-sm uppercase tracking-widest shadow-lg hover:scale-105 transition-all active:scale-95 border-b-4 border-orange-800">
             + Nova Aula
@@ -161,6 +225,15 @@ const History: React.FC<HistoryProps> = ({ user }) => {
         <div className="flex justify-center py-20">
           <div className="w-10 h-10 border-4 border-freedom-orange border-t-transparent rounded-full animate-spin"></div>
         </div>
+      ) : filteredPlans.length === 0 && ownershipFilter === 'FAV' && favoritesInLibrary === 0 ? (
+        // Pasta Favoritos vazia porque o professor ainda não favoritou nada
+        // (e não por causa dos filtros): explicamos como usar o coração.
+        <div className="text-center py-32 bg-white rounded-[3rem] shadow-sm border border-dashed border-gray-200 px-6">
+          <div className="text-6xl mb-4 text-red-500">♡</div>
+          <p className="text-gray-400 font-bold uppercase text-sm tracking-widest">Você ainda não tem aulas favoritas.</p>
+          <p className="text-gray-400 text-sm mt-2">Toque no coração no canto de qualquer aula para guardá-la aqui.</p>
+          <button onClick={() => setOwnershipFilter('ALL')} className="mt-4 text-freedom-orange font-black text-xs uppercase hover:underline">Ver o Banco Global</button>
+        </div>
       ) : filteredPlans.length === 0 ? (
         <div className="text-center py-32 bg-white rounded-[3rem] shadow-sm border border-dashed border-gray-200">
           <div className="text-6xl mb-4">📚</div>
@@ -199,6 +272,13 @@ const History: React.FC<HistoryProps> = ({ user }) => {
                       <span className="bg-freedom-gray text-freedom-orange px-4 py-1.5 rounded-full text-[10px] font-black shadow-lg border border-freedom-orange/30">QUICK</span>
                     )}
                   </div>
+
+                  {/* Coração no canto superior direito, alinhado com as tags da esquerda. */}
+                  <FavoriteButton
+                    active={favoriteIds.has(plan.id)}
+                    onToggle={() => toggleFavorite(plan.id)}
+                    className="absolute top-2.5 right-3 z-10"
+                  />
 
                   <div className="absolute bottom-0 left-0 w-full h-1/2 bg-gradient-to-t from-black/60 to-transparent"></div>
                   <div className="absolute bottom-3 right-4">
@@ -251,6 +331,13 @@ const History: React.FC<HistoryProps> = ({ user }) => {
               </Link>
             );
           })}
+        </div>
+      )}
+
+      {/* Aviso quando um favorito não pôde ser salvo (some sozinho). */}
+      {favoriteError && (
+        <div role="alert" className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-freedom-gray text-white text-sm font-bold px-5 py-3 rounded-2xl shadow-2xl max-w-[90vw] text-center">
+          {favoriteError}
         </div>
       )}
     </div>
