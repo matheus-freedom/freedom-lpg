@@ -3,8 +3,10 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import FredGuide from '../components/FredGuide';
 import GrammarTopicSelect from '../components/GrammarTopicSelect';
 import { generateQuickLessonPlan, generateLessonImage } from '../services/geminiService';
-import { saveLessonPlanSafely } from '../services/storageService';
-import { CEFRLevel, StudentCount, AudioConfig, User, InspirationPrefill } from '../types';
+import { saveLessonPlanSafely, getPlanById } from '../services/storageService';
+import { assignPlanToSlot, invalidatePlansCache } from '../services/turmasService';
+import { planToSlotPlan } from '../services/turmaHelpers';
+import { CEFRLevel, StudentCount, AudioConfig, User, InspirationPrefill, TurmaSlotPrefill, FromTurmaState } from '../types';
 import { GRAMMAR_CURRICULUM, CUSTOM_GRAMMAR_TOPIC } from '../data/grammarCurriculum';
 
 // ─── Tipos ────────────────────────────────────────────────────────────────
@@ -97,9 +99,17 @@ const QuickLessonGenerator: React.FC = () => {
   const inspiration: InspirationPrefill | null =
     (location.state as { inspiration?: InspirationPrefill } | null)?.inspiration ?? null;
 
+  // ── Veio de um quadradinho de "Minhas Turmas"? ────────────────
+  // A turma faz navigate('/quick-generate', { state: { turmaSlot } }).
+  // Pré-preenchemos nível, alunos e tema gramatical e, ao terminar,
+  // a aula entra sozinha no quadradinho de onde o professor veio.
+  const turmaSlot: TurmaSlotPrefill | null =
+    (location.state as { turmaSlot?: TurmaSlotPrefill } | null)?.turmaSlot ?? null;
+  const turmaTopicInCurriculum = !!turmaSlot && GRAMMAR_CURRICULUM[turmaSlot.level].includes(turmaSlot.grammarTopic);
+
   // ── Form base — sem pré-seleção (exceto quando vem de uma inspiração) ──
-  const [level, setLevel]                           = useState<CEFRLevel | null>(inspiration?.level ?? null);
-  const [studentCount, setStudentCount]             = useState<StudentCount | null>(null);
+  const [level, setLevel]                           = useState<CEFRLevel | null>(inspiration?.level ?? turmaSlot?.level ?? null);
+  const [studentCount, setStudentCount]             = useState<StudentCount | null>(turmaSlot?.studentCount ?? null);
   const [vocabularyFocus, setVocabularyFocus]       = useState(inspiration?.vocabularyFocus ?? '');
 
   // ── Gramática: dropdown filtrado pelo nível + opção custom ─────
@@ -107,8 +117,14 @@ const QuickLessonGenerator: React.FC = () => {
   // sequência, CUSTOM_GRAMMAR_TOPIC ou '' quando vazio). O texto livre fica
   // em `customGrammarTopic`. O valor final enviado ao Gemini é derivado dos
   // dois em `grammarTopic`, logo abaixo — assim o resto do código não muda.
-  const [grammarSelection, setGrammarSelection]     = useState('');
-  const [customGrammarTopic, setCustomGrammarTopic] = useState('');
+  // Vindo de uma turma: tema da sequência → seleciona no dropdown;
+  // tema livre (aula extra) → vai para a opção "Other (custom topic)".
+  const [grammarSelection, setGrammarSelection]     = useState(
+    turmaSlot ? (turmaTopicInCurriculum ? turmaSlot.grammarTopic : CUSTOM_GRAMMAR_TOPIC) : ''
+  );
+  const [customGrammarTopic, setCustomGrammarTopic] = useState(
+    turmaSlot && !turmaTopicInCurriculum ? turmaSlot.grammarTopic : ''
+  );
   const grammarTopic = grammarSelection === CUSTOM_GRAMMAR_TOPIC
     ? customGrammarTopic.trim()
     : grammarSelection;
@@ -258,7 +274,34 @@ const QuickLessonGenerator: React.FC = () => {
 
       setLoadingStatus('Syncing with Freedom Cloud...');
       const success = await saveLessonPlanSafely(finalPlan);
-      if (success) navigate(`/lesson/${finalPlan.id}`);
+      if (!success) return;
+      invalidatePlansCache(); // a aula nova já aparece nas sugestões das turmas
+
+      if (turmaSlot) {
+        // Coloca a aula no quadradinho da turma. Relemos o plano salvo para
+        // pegar a URL da imagem no Storage (a versão em memória ainda está em
+        // base64, grande demais para guardar dentro da turma).
+        setLoadingStatus('Adding the lesson to your class path...');
+        const fromTurma: FromTurmaState = {
+          turmaId: turmaSlot.turmaId,
+          turmaName: turmaSlot.turmaName,
+          slotNumber: turmaSlot.slotNumber,
+        };
+        try {
+          const saved = (await getPlanById(finalPlan.id)) || { ...finalPlan, illustrationImage: undefined };
+          await assignPlanToSlot(turmaSlot.turmaId, turmaSlot.slotId, planToSlotPlan(saved, 'quick'));
+          fromTurma.justLinked = true;
+        } catch (linkError) {
+          // A aula está salva na biblioteca; só o vínculo falhou. A tela da
+          // aula avisa e o professor pode importá-la pela turma.
+          console.error('Erro ao ligar a aula à turma:', linkError);
+          fromTurma.linkFailed = true;
+        }
+        navigate(`/lesson/${finalPlan.id}`, { state: { fromTurma } });
+        return;
+      }
+
+      navigate(`/lesson/${finalPlan.id}`);
     } catch (error) {
       console.error(error);
       const msg = error instanceof Error ? error.message : "Erro desconhecido";
@@ -274,10 +317,26 @@ const QuickLessonGenerator: React.FC = () => {
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-8">
-      <FredGuide message={inspiration
+      <FredGuide message={turmaSlot
+        ? `Aula ${turmaSlot.slotNumber} da turma ${turmaSlot.turmaName}: já preenchi nível, alunos e o tema "${turmaSlot.grammarTopic}". Escreva o Vocabulary Focus, ajuste o que quiser e, quando a aula ficar pronta, ela entra sozinha no caminho da turma.`
+        : inspiration
         ? `Tema vindo das Inspirações: "${inspiration.title}". Já preenchi nível, vocabulary focus e o contexto extra — escolha os alunos e a gramática e vamos criar!`
         : "Power lesson mode! Choose your level and students first — nothing is pre-selected so you always make a conscious choice. Then customize everything below!"
       } />
+
+      {turmaSlot && (
+        <div className="flex items-center justify-between gap-4 bg-freedom-gray text-white rounded-2xl px-5 py-3 mb-4 animate-slideDown">
+          <div className="min-w-0">
+            <p className="text-freedom-orange text-[9px] font-black uppercase tracking-[0.3em]">📁 Aula para a turma</p>
+            <p className="text-sm font-extrabold tracking-tight truncate">{turmaSlot.turmaName} · Aula {turmaSlot.slotNumber} · {turmaSlot.grammarTopic}</p>
+            <p className="text-gray-400 text-[10px] font-bold mt-0.5">Ao gerar, a aula é salva na Freedom Library e colocada neste quadradinho do caminho.</p>
+          </div>
+          <button type="button" onClick={() => navigate(`/turmas/${turmaSlot.turmaId}`)}
+            className="text-[10px] font-black uppercase tracking-widest text-gray-400 hover:text-white shrink-0">
+            ← Turma
+          </button>
+        </div>
+      )}
 
       {inspiration && (
         <div className="flex items-center justify-between gap-4 bg-freedom-gray text-white rounded-2xl px-5 py-3 mb-4 animate-slideDown">

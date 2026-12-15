@@ -1,13 +1,17 @@
 
 import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { LessonPlan } from '../types';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
+import { LessonPlan, FromTurmaState } from '../types';
 import FredGuide from '../components/FredGuide';
 import { getPlanById, updateLessonPlan } from '../services/storageService';
 
 const LessonDetail: React.FC = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  // Veio de "Minhas Turmas"? Mostramos o atalho de volta para a turma.
+  const fromTurma: FromTurmaState | null =
+    (location.state as { fromTurma?: FromTurmaState } | null)?.fromTurma ?? null;
   const [plan, setPlan] = useState<LessonPlan | null>(null);
   const [editing, setEditing] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -68,6 +72,26 @@ const LessonDetail: React.FC = () => {
     <div className="max-w-4xl mx-auto px-4 py-8 print:p-0">
       <div className="print:hidden">
         <FredGuide message="Here is your masterpiece! I've included several conversation moments because that's where the magic happens. Do you like it or should we tweak something?" />
+
+        {fromTurma && (
+          <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl px-5 py-3 mb-6 animate-slideDown ${
+            fromTurma.linkFailed ? 'bg-amber-50 border border-amber-200' : fromTurma.justLinked ? 'bg-green-50 border border-green-200' : 'bg-white border border-gray-100'
+          }`}>
+            <p className={`text-sm font-bold ${fromTurma.linkFailed ? 'text-amber-800' : fromTurma.justLinked ? 'text-green-800' : 'text-gray-500'}`}>
+              {fromTurma.linkFailed
+                ? `A aula foi salva na biblioteca, mas não entrou no caminho da turma ${fromTurma.turmaName}. Abra a turma e use "Importar da Freedom Library" na aula ${fromTurma.slotNumber}.`
+                : fromTurma.justLinked
+                  ? `✓ Aula ${fromTurma.slotNumber} da turma ${fromTurma.turmaName} pronta e já no caminho.`
+                  : `Aula ${fromTurma.slotNumber} da turma ${fromTurma.turmaName}`}
+            </p>
+            <button
+              onClick={() => navigate(`/turmas/${fromTurma.turmaId}`)}
+              className="shrink-0 text-[10px] font-black uppercase tracking-widest text-freedom-orange hover:underline text-left"
+            >
+              ← Voltar para a turma
+            </button>
+          </div>
+        )}
         
         <div className="flex flex-wrap gap-4 mb-8">
           <button onClick={() => setEditing(!editing)} className="bg-freedom-gray text-white px-6 py-2 rounded-lg font-bold hover:bg-black transition-all">

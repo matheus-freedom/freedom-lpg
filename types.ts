@@ -154,3 +154,82 @@ export interface InspirationPrefill {
   extraInfo: string;
   grammarIdea?: string;
 }
+
+// ── Minhas Turmas ─────────────────────────────────────────────
+// Cada turma é um documento na coleção "turmas" do Firestore.
+// Dentro dela, `slots` é o "caminho": um quadradinho por aula, na ordem
+// da sequência gramatical oficial (data/grammarCurriculum.ts).
+// A mesma pasta acompanha a turma por vários níveis: ao terminar o A1,
+// "Iniciar A2" acrescenta o caminho do A2 depois da linha de chegada.
+
+export type TurmaStatus = 'ativa' | 'trancada' | 'encerrada';
+export type Weekday = 'seg' | 'ter' | 'qua' | 'qui' | 'sex' | 'sab' | 'dom';
+
+// Resumo da aula que ocupa um quadradinho. Guardamos uma cópia pequena
+// (título, imagem) para o caminho abrir sem precisar baixar cada aula.
+export interface TurmaSlotPlan {
+  id: string;
+  title: string;
+  image?: string;            // sempre URL do Storage, nunca base64
+  isQuickLesson?: boolean;
+  level?: CEFRLevel;
+  grammarTopic?: string;
+  source: 'quick' | 'library' | 'suggestion';
+  addedAt: number;
+}
+
+export interface TurmaSlot {
+  id: string;                     // estável, não muda se o caminho for reorganizado
+  level?: CEFRLevel;              // nível a que o quadradinho pertence (ausente nas turmas antigas = 1º nível)
+  grammarTopic: string;           // tema gramatical deste quadradinho
+  curriculumIndex: number | null; // posição na sequência oficial (0 = 1º tema) ou null para tema livre
+  isExtra?: boolean;              // "extra class" inserida pelo professor (reforço ou tema fora do cronograma)
+  plan?: TurmaSlotPlan;           // aula escolhida para este quadradinho
+  taught?: boolean;               // aula já foi dada
+  taughtAt?: string;              // 'AAAA-MM-DD'
+  outsideLpg?: boolean;           // dada sem uma aula do LPG (ex.: antes da turma existir aqui)
+  note?: string;                  // anotação livre do professor
+}
+
+export interface Turma {
+  id: string;
+  ownerId: string;
+  ownerName: string;
+  name: string;               // padrão: "Seg/Qua - 21h"
+  autoName: boolean;          // true = nome acompanha dias/horário automaticamente
+  level: CEFRLevel;           // nível ATUAL da turma (o último iniciado)
+  levels?: CEFRLevel[];       // níveis do caminho, na ordem (ex.: ['A1', 'A2'])
+  weekdays: Weekday[];
+  time: string;               // 'HH:MM'
+  studentCount: StudentCount;
+  status: TurmaStatus;
+  startDate?: string;         // 'AAAA-MM-DD'
+  notes?: string;
+  slots: TurmaSlot[];
+  previousTurmaId?: string;   // legado: elo entre pastas de níveis diferentes (não é mais criado)
+  nextTurmaId?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+// O que a turma envia ao Quick Lesson via navigate(..., { state })
+// quando o professor clica em "Gerar Quick Lesson" num quadradinho vazio.
+export interface TurmaSlotPrefill {
+  turmaId: string;
+  turmaName: string;
+  slotId: string;
+  slotNumber: number;          // posição no caminho, começando em 1
+  level: CEFRLevel;
+  grammarTopic: string;
+  studentCount: StudentCount;
+}
+
+// O que o Quick Lesson / a turma enviam para a tela da aula, para ela
+// mostrar o atalho "← Voltar para a turma".
+export interface FromTurmaState {
+  turmaId: string;
+  turmaName: string;
+  slotNumber?: number;
+  justLinked?: boolean;        // true = a aula acabou de ser criada e entrou no caminho
+  linkFailed?: boolean;        // true = a aula foi salva, mas não conseguimos ligar à turma
+}
