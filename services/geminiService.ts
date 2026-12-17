@@ -2,6 +2,7 @@ import { GoogleGenAI, Type } from "@google/genai";
 import { LessonPlan, CEFRLevel, StudentCount, Duration } from "../types";
 import { db } from "./firebase";
 import { doc, getDoc, deleteDoc } from "firebase/firestore";
+import { cleanLessonTitle } from "./lessonTitle";
 
 // ── URL da Netlify Function ───────────────────────────────────
 const FUNCTION_URL = import.meta.env.DEV
@@ -124,7 +125,7 @@ export const startInspirationsGeneration = async (
 const lessonPlanSchema = {
   type: Type.OBJECT,
   properties: {
-    title: { type: Type.STRING },
+    title: { type: Type.STRING, description: "Headline naming the SUBJECT of the lesson (what the reading and the conversation are about), 3 to 8 words, in English, Title Case. Never include the CEFR level, the words lesson/power/quick/class/English, or grammar terminology." },
     visualPrompt: { type: Type.STRING, description: "A highly descriptive prompt for a photorealistic image generator. Describe the scene as if directing a professional photographer: lighting, composition, colors, mood, environment, and subjects. The default style is photorealistic — use real-world details, not illustration or cartoon language. Only deviate from photorealism if the IMAGE STYLE instruction in the prompt explicitly requests a different style (cartoon, watercolor, etc.)." },
     sections: {
       type: Type.ARRAY,
@@ -161,6 +162,22 @@ const lessonPlanSchema = {
   },
   required: ["title", "sections", "homework", "visualPrompt"]
 };
+
+// ─────────────────────────────────────────────────────────────
+// Regra do título (vale para todos os geradores de aula)
+// O card da biblioteca já mostra o nível e a gramática em campos
+// próprios; o título precisa dizer DO QUE a aula trata. A função
+// cleanLessonTitle (services/lessonTitle.ts) é a rede de segurança
+// caso a IA ainda escape da regra.
+// ─────────────────────────────────────────────────────────────
+const titleRules = (grammarTopic: string) => `
+    TITLE RULES (the "title" field):
+    - The title names the SUBJECT of the lesson: what the reading text and the conversation are about, like a magazine headline.
+    - 3 to 8 words, in English, Title Case.
+    - NEVER mention the CEFR level (A1, A2, B1, B2, C1).
+    - NEVER use the words "Lesson", "Power", "Quick", "Class" or "English" as a label.
+    - NEVER mention the grammar topic ("${grammarTopic}") or any grammar terminology (tenses, modals, conditionals, "with Going To", "and the Verb To Be"...).
+    - Format examples only (do not reuse them): "Street Food Around the World", "Remote Work and the Four-Day Week".`;
 
 // ─────────────────────────────────────────────────────────────
 // Gera imagem via background function
@@ -210,7 +227,8 @@ export const generateLessonPlan = async (params: {
     REGRAS DE FORMATAÇÃO:
     - NO studentContent, JAMAIS use símbolos # ou ##.
     - Use parágrafos fluídos com quebras de linha duplas (\\n\\n).
-    - Use APENAS ** para destacar vocabulário essencial.`;
+    - Use APENAS ** para destacar vocabulário essencial.
+    ${titleRules(params.grammarTopic)}`;
 
   onProgress?.("Analisando objetivos e gerando plano...");
 
@@ -229,6 +247,10 @@ export const generateLessonPlan = async (params: {
   const rawData = JSON.parse(result.text);
   return {
     ...rawData,
+    title: cleanLessonTitle(rawData.title, {
+      grammarTopic: params.grammarTopic,
+      readingTitle: rawData.sections?.[0]?.title,
+    }),
     id: generateId(),
     createdAt: Date.now(),
     level: params.level,
@@ -253,7 +275,9 @@ export const generateQuickLessonPlan = async (params: {
   const isB = params.level === 'B1' || params.level === 'B2';
   const paragraphsCount = isC1 ? 3 : (isB ? 2 : 1);
 
-  const prompt = `Create a "Quick Power Lesson" level ${params.level}.
+  // Atenção: não chamar a aula de "Quick Power Lesson" aqui. A IA copiava
+  // esse rótulo (e o nível) para o título, e os cards ficavam todos iguais.
+  const prompt = `Create a short, high-impact English conversation lesson for CEFR level ${params.level}.
     CORE TOPIC (Vocabulary): "${params.vocabularyFocus.toUpperCase()}".
     CORE GRAMMAR (Mandatory): "${params.grammarTopic.toUpperCase()}".
     
@@ -272,6 +296,7 @@ export const generateQuickLessonPlan = async (params: {
     STRICT LANGUAGE RULES:
     - title, studentContent, backgroundQuestions, quiz, visualPrompt: ALL IN ENGLISH.
     - teacherNotes, explanation: BRAZILIAN PORTUGUESE.
+    ${titleRules(params.grammarTopic)}
     
     ${params.extraInfo ? `ADDITIONAL CONTEXT/TONE: ${params.extraInfo}` : ''}
     
@@ -295,6 +320,10 @@ export const generateQuickLessonPlan = async (params: {
   const rawData = JSON.parse(result.text);
   return {
     ...rawData,
+    title: cleanLessonTitle(rawData.title, {
+      grammarTopic: params.grammarTopic,
+      readingTitle: rawData.sections?.[0]?.title,
+    }),
     id: generateId(),
     createdAt: Date.now(),
     level: params.level,
