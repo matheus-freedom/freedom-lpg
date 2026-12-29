@@ -278,7 +278,8 @@ exports.handler = async (event) => {
     // Vale para as três ações: quem já tem vínculo entra na conta dele.
     // Vínculo com conta fantasma não conta: a pessoa escolhe de novo.
     const ligada = await contaVinculada(auth, gestaoUid);
-    if (ligada && await temPerfil(db, ligada.uid)) return responder(200, await entrarNaConta(auth, ligada));
+    // (Conta sem perfil mas COM aulas é real, como a do admin da escola.)
+    if (ligada && (await temPerfil(db, ligada.uid) || await temConteudo(db, ligada.uid))) return responder(200, await entrarNaConta(auth, ligada));
 
     if (body.action === "vincular") {
       const { uid: uidLpg } = await conferirToken(auth, body.tokenLpg, "Não consegui confirmar sua conta antiga do LPG. Tente de novo.");
