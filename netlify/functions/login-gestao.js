@@ -48,6 +48,12 @@ const LOGIN_PRINCIPAL = {
 const AULA_DA_CONTA = {
   AXwHqUXEEJTaWmHy5JVFavE8j5z1: "mxql0cppba4ph4zg2v5", // Artur -> "Active Life: What Are You Doing Today?"
 };
+
+// Nome completo de quem está só com o primeiro nome na Gestão e tem aulas
+// assinadas como "Freedom Teacher" (pedido do Matheus, 29/12/2026).
+const NOME_COMPLETO = {
+  AXwHqUXEEJTaWmHy5JVFavE8j5z1: "Artur Moreto",
+};
 const principal = (uid) => LOGIN_PRINCIPAL[uid] || uid;
 
 class HttpError extends Error {
@@ -273,6 +279,36 @@ const contaIndicada = async (db, auth, gestaoUid, ficha) => {
   return conta;
 };
 
+// Põe o nome completo no perfil e assina as aulas antigas da conta. Só
+// mexe nas que estão como "Freedom Teacher" e só no campo authorName. Se
+// falhar, a pessoa entra do mesmo jeito e a próxima entrada tenta de novo.
+const corrigirAssinatura = async (db, auth, gestaoUid, conta) => {
+  const nome = NOME_COMPLETO[gestaoUid];
+  if (!nome) return;
+  try {
+    const ref = db.collection("users").doc(conta.uid);
+    const perfil = (await ref.get()).data();
+    if (!perfil) return;
+    // Se a própria pessoa já escreveu outro nome no perfil, vale o dela.
+    const atual = (perfil.name || "").trim();
+    const final = !atual || nome.startsWith(`${atual} `) ? nome : atual;
+    if (final !== atual) await ref.update({ name: final });
+    if (conta.displayName !== final) await auth.updateUser(conta.uid, { displayName: final });
+
+    // Mesmo formato que o LPG usa ao salvar uma aula nova.
+    const assinatura = perfil.username ? `${final} · ${perfil.username}` : final;
+    const aulas = await db.collection("plans")
+      .where("userId", "==", conta.uid).where("authorName", "==", "Freedom Teacher").limit(400).get();
+    if (aulas.empty) return;
+    const lote = db.batch();
+    aulas.docs.forEach((d) => lote.update(d.ref, { authorName: assinatura }));
+    await lote.commit();
+    console.log(`[login-gestao] ${aulas.docs.length} aula(s) assinadas como ${assinatura}`);
+  } catch (e) {
+    console.error("[login-gestao] assinatura:", e?.message);
+  }
+};
+
 const entrarNaConta = async (auth, conta) => {
   if (conta.disabled) throw new HttpError(403, "Sua conta do LPG está desativada. Fale com a coordenação da Freedom.");
   return { status: "ok", token: await auth.createCustomToken(conta.uid) };
@@ -308,7 +344,10 @@ exports.handler = async (event) => {
     // Vínculo com conta fantasma não conta: a pessoa escolhe de novo.
     const ligada = await contaVinculada(auth, gestaoUid);
     // (Conta sem perfil mas COM aulas é real: há professor que nunca pôs o nome.)
-    if (ligada && (await temPerfil(db, ligada.uid) || await temConteudo(db, ligada.uid))) return responder(200, await entrarNaConta(auth, ligada));
+    if (ligada && (await temPerfil(db, ligada.uid) || await temConteudo(db, ligada.uid))) {
+      await corrigirAssinatura(db, auth, gestaoUid, ligada);
+      return responder(200, await entrarNaConta(auth, ligada));
+    }
 
     if (body.action === "vincular") {
       const { uid: uidLpg } = await conferirToken(auth, body.tokenLpg, "Não consegui confirmar sua conta antiga do LPG. Tente de novo.");
@@ -331,6 +370,7 @@ exports.handler = async (event) => {
         || await contaPorNome(db, auth, gestaoUid, ficha, body.tokenGestao);
       if (mesmoNome) {
         await vincularConta(auth, mesmoNome, gestaoUid, ligada);
+        await corrigirAssinatura(db, auth, gestaoUid, mesmoNome);
         return responder(200, await entrarNaConta(auth, mesmoNome));
       }
       return responder(200, { status: "precisa_vincular", nome: ficha.nome });
