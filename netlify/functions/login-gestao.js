@@ -20,8 +20,9 @@
 // dependeríamos das regras do Firestore para ninguém forjar o próprio.
 //
 // Ações:
-//   entrar    já vinculado, ou mesmo e-mail nas duas E com aulas ou
-//             turmas -> entra; senão -> { status: "precisa_vincular" }
+//   entrar    já vinculado, mesmo e-mail ou mesmo NOME (sempre numa conta
+//             com aulas ou turmas) -> entra direto
+//             ninguém ou dúvida -> { status: "precisa_vincular" }
 //   vincular  prova que é dono da conta antiga (token dela) e liga
 //   criar     professor que nunca usou o LPG
 // ============================================================
@@ -130,6 +131,84 @@ const temConteudo = async (db, uid) => {
   return !aulas.empty || !turmas.empty;
 };
 
+// ─── Achar a conta pelo nome ─────────────────────────────────────────
+// Os e-mails da Gestão são fictícios (nome@freedom.com) e muitos
+// professores não lembram o do LPG, então o nome é o que liga as duas.
+// Na dúvida a função NÃO escolhe: abrir a conta de outra pessoa é pior
+// do que fazer uma pergunta.
+
+const LIGACOES = ["de", "da", "do", "das", "dos", "e"];
+const palavras = (nome) => (nome || "")
+  .normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+  .split(/[^a-z0-9]+/).filter((p) => p && !LIGACOES.includes(p));
+
+// Quantas palavras dois nomes têm em comum; 0 = não podem ser a mesma
+// pessoa. O primeiro nome precisa ser igual e o nome mais curto precisa
+// caber no mais longo: "Laura" x "Laura Matos" = 1, "Lorena G." x
+// "Lorena Gomes" = 2, "Luisa Caser" x "Luisa Souza" = 0.
+const forca = (a, b) => {
+  const [curto, longo] = [palavras(a), palavras(b)].sort((x, y) => x.length - y.length);
+  if (!curto.length || curto[0] !== longo[0]) return 0;
+  const resto = longo.slice(1);
+  for (const p of curto.slice(1)) {
+    const i = resto.findIndex((q) => q === p || (p.length === 1 && q.startsWith(p)) || (q.length === 1 && p.startsWith(q)));
+    if (i < 0) return 0;
+    resto.splice(i, 1);
+  }
+  return curto.length;
+};
+
+// Nomes de toda a equipe, para não dar a conta da "Luisa Caser" à outra
+// "Luísa". Lido com o token da própria pessoa, como a ficha.
+const buscarEquipe = async (token) => {
+  const url = `https://firestore.googleapis.com/v1/projects/${GESTAO_PROJECT_ID}/databases/(default)/documents/usuarios?pageSize=300&mask.fieldPaths=nome`;
+  try {
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) { console.error("[login-gestao] equipe: status", res.status); return null; }
+    return ((await res.json()).documents || []).map((d) => ({
+      uid: d.name.split("/").pop(), nome: d.fields?.nome?.stringValue || "",
+    }));
+  } catch (e) {
+    console.error("[login-gestao] equipe:", e?.message);
+    return null;
+  }
+};
+
+const contaPorNome = async (db, auth, gestaoUid, ficha, token) => {
+  const equipe = await buscarEquipe(token);
+  if (!equipe) return null; // sem a lista não dá para descartar xarás
+
+  const candidatas = [];
+  for (const d of (await db.collection("users").get()).docs) {
+    const nome = d.data().name || "";
+    const minha = forca(ficha.nome, nome);
+    if (!minha) continue;
+    if (equipe.some((o) => o.uid !== gestaoUid && forca(o.nome, nome) >= minha)) continue;
+    const [aulas, turmas] = await Promise.all([
+      db.collection("plans").where("userId", "==", d.id).count().get(),
+      db.collection("turmas").where("ownerId", "==", d.id).count().get(),
+    ]);
+    const uso = aulas.data().count + turmas.data().count;
+    if (uso) candidatas.push({ uid: d.id, nome, minha, uso });
+  }
+  // "Letícia" casando com "Letícia Viana" e "Letícia Souza": não escolhe.
+  if (candidatas.some((a) => candidatas.some((b) => !forca(a.nome, b.nome)))) return null;
+
+  // Mesma pessoa com mais de uma conta: fica a mais usada.
+  candidatas.sort((a, b) => b.minha - a.minha || b.uso - a.uso);
+  for (const c of candidatas) {
+    const conta = await auth.getUser(c.uid).catch(() => null);
+    const dono = conta?.customClaims?.gestaoUid;
+    if (conta && !conta.disabled && (!dono || dono === gestaoUid)) {
+      console.log(`[login-gestao] ligado pelo nome: ${ficha.nome} -> ${c.nome} (${c.uso} aulas/turmas, ${candidatas.length} conta(s))`);
+      // O menu do LPG mostra o displayName; sem ele apareceria "Teacher".
+      if (!conta.displayName) await auth.updateUser(c.uid, { displayName: c.nome });
+      return conta;
+    }
+  }
+  return null;
+};
+
 // Cada pessoa da Gestão fica ligada a UMA conta: ao mudar de conta, o
 // vínculo antigo é desfeito (a conta antiga não é apagada).
 const vincularConta = async (auth, conta, gestaoUid, anterior) => {
@@ -202,6 +281,11 @@ exports.handler = async (event) => {
       if (mesmoEmail && await temPerfil(db, mesmoEmail.uid) && await temConteudo(db, mesmoEmail.uid)) {
         await vincularConta(auth, mesmoEmail, gestaoUid, ligada);
         return responder(200, await entrarNaConta(auth, mesmoEmail));
+      }
+      const mesmoNome = await contaPorNome(db, auth, gestaoUid, ficha, body.tokenGestao);
+      if (mesmoNome) {
+        await vincularConta(auth, mesmoNome, gestaoUid, ligada);
+        return responder(200, await entrarNaConta(auth, mesmoNome));
       }
       return responder(200, { status: "precisa_vincular", nome: ficha.nome });
     }

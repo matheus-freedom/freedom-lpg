@@ -187,7 +187,7 @@ const Profile: React.FC = () => {
                   efeito no login, então a tela só explica onde trocar. */}
               <div className="bg-orange-50 p-6 rounded-3xl border border-orange-100">
                 <h4 className="font-bold text-sm text-gray-700">Sua senha</h4>
-                <p className="text-sm text-gray-600 mt-1">É a mesma da Freedom Gestão. Para trocar, saia do LPG e clique em "Esqueci minha senha" na tela de entrada.</p>
+                <p className="text-sm text-gray-600 mt-1">É a mesma da Freedom Gestão. Para trocar, fale com a coordenação.</p>
               </div>
             </div>
           </div>

@@ -47,7 +47,7 @@ const traduzirErro = (e: any, credencialErrada: string): Error => {
   const code: string = e?.code || '';
   console.error('[login]', code || e);
   if (['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found', 'auth/invalid-email'].includes(code)) return new Error(credencialErrada);
-  if (code === 'auth/too-many-requests') return new Error('Muitas tentativas seguidas. Espere alguns minutos ou use "Esqueci minha senha".');
+  if (code === 'auth/too-many-requests') return new Error('Muitas tentativas seguidas. Espere alguns minutos e tente de novo.');
   if (code === 'auth/user-disabled') return new Error('Esta conta está desativada. Fale com a coordenação da Freedom.');
   if (code === 'auth/network-request-failed') return new Error('Sem conexão com a internet. Confira e tente de novo.');
   return new Error('Não consegui entrar agora. Tente de novo em instantes.');
@@ -91,8 +91,11 @@ export const criarContaNova = async (tokenGestao: string): Promise<void> => {
   await chamar({ action: 'criar', tokenGestao });
 };
 
-const enviarRedefinicao = (config: object, email: string): Promise<void> =>
-  comConexaoTemporaria(config, async (temp) => {
+// Só para a senha ANTIGA do LPG. A da Gestão não pode ser redefinida por
+// e-mail: os endereços @freedom.com são fictícios e esse domínio pertence a
+// outra empresa, então o link iria para um desconhecido.
+export const redefinirSenhaAntiga = (email: string): Promise<void> =>
+  comConexaoTemporaria(auth.app.options, async (temp) => {
     try {
       await sendPasswordResetEmail(temp, email.trim());
     } catch (e: any) {
@@ -100,11 +103,6 @@ const enviarRedefinicao = (config: object, email: string): Promise<void> =>
       throw traduzirErro(e, 'Confira o e-mail digitado.');
     }
   });
-
-// O e-mail de redefinição sai do Firebase da Gestão e vale para as duas.
-export const redefinirSenha = (email: string) => enviarRedefinicao(gestaoConfig, email);
-// Só para quem não lembra a senha antiga do LPG na hora de ligar as contas.
-export const redefinirSenhaAntiga = (email: string) => enviarRedefinicao(auth.app.options, email);
 
 // Saída de emergência durante a transição: o login antigo do LPG.
 export const entrarComLoginAntigo = async (email: string, senha: string): Promise<void> => {
