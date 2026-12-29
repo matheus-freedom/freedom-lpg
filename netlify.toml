@@ -3,6 +3,13 @@
   publish = "dist"
   functions = "netlify/functions"
 
+[build.environment]
+  # Chave pública do Firebase da Gestão, usada em services/loginGestao.ts.
+  # Ela só identifica o projeto; quem protege os dados são as regras do
+  # Firestore. Sem esta linha, o detector de segredos da Netlify pode
+  # barrar o deploy por engano. O detector continua ligado para o resto.
+  SECRETS_SCAN_SMART_DETECTION_OMIT_VALUES = "AIzaSyBI_BdJZ-gR7N3ToYDn2JiGhPEPYY9sTIQ"
+
 # Função leve (translate, audio) — limite padrão de 26s é suficiente
 [functions.gemini]
   timeout = 26

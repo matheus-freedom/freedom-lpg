@@ -1,234 +1,125 @@
-import React, { useState, useRef } from 'react';
-import { User } from '../types';
-// AQUI MUDOU: Importamos o Firebase ao invés do storageService
-import { auth, db } from '../services/firebase';
-import { signInWithEmailAndPassword, createUserWithEmailAndPassword, updateProfile } from 'firebase/auth';
-import { doc, setDoc, getDoc } from 'firebase/firestore';
+import React, { useState } from 'react';
+import {
+  criarContaNova, entrarComGestao, entrarComLoginAntigo, redefinirSenhaAntiga, vincularContaAntiga,
+} from '../services/loginGestao';
 
-interface LoginProps {
-  onLogin?: (user: User) => void; // Deixei opcional pois o App.tsx gerencia o estado agora, mas mantive para compatibilidade
-}
+// entrar   → login da Gestão (o caminho normal)
+// vincular → primeira vez, quando nem o nome mostra qual é a conta do LPG
+// antigo   → login antigo do LPG, enquanto durar a transição
+type Etapa = 'entrar' | 'vincular' | 'antigo';
 
-const Login: React.FC<LoginProps> = () => {
-  const [isRegistering, setIsRegistering] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const photoInputRef = useRef<HTMLInputElement>(null);
+const inputCls = 'w-full p-4 bg-white/5 border border-white/10 rounded-2xl outline-none text-white text-sm focus:border-freedom-orange transition-colors';
+const labelCls = 'block text-xs font-bold text-gray-300 mb-2 ml-1';
+const linkCls = 'text-sm text-gray-300 font-semibold hover:text-freedom-orange transition-colors disabled:opacity-50';
 
-  // States
+const Login: React.FC = () => {
+  const [etapa, setEtapa] = useState<Etapa>('entrar');
   const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [fullName, setFullName] = useState('');
-  const [username, setUsername] = useState('');
-  const [age, setAge] = useState('');
-  const [gender, setGender] = useState('');
-  const [photo, setPhoto] = useState<string | null>(null);
+  const [senha, setSenha] = useState('');
+  const [nome, setNome] = useState('');
+  const [tokenGestao, setTokenGestao] = useState('');
+  const [ocupado, setOcupado] = useState(false);
+  const [erro, setErro] = useState('');
+  const [aviso, setAviso] = useState('');
 
-  const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => setPhoto(reader.result as string);
-      reader.readAsDataURL(file);
-    }
+  const irPara = (nova: Etapa) => {
+    setEtapa(nova); setSenha(''); setErro(''); setAviso('');
+    if (nova === 'vincular') setEmail('');
   };
 
-  const handleLoginSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
-    
-    // 1. Login Admin Especial (Mestre) - Mantive sua lógica
-    if (email === 'admin' && password === 'f1') {
-      // O admin a gente não autentica no Firebase, simulamos direto
-      // Nota: Como mudamos o App.tsx para ouvir o Firebase, o ideal seria criar um user admin no firebase.
-      // Mas para manter seu atalho funcionando, vamos tentar logar normal abaixo.
-      alert("Para acessar como Admin neste novo sistema, crie uma conta ou use as credenciais do Firebase.");
-      setLoading(false);
-      return;
-    }
-
+  const executar = async (acao: () => Promise<void>) => {
+    setOcupado(true); setErro(''); setAviso('');
     try {
-      // 2. Login Professor via Firebase
-      await signInWithEmailAndPassword(auth, email, password);
-      // Não precisamos chamar onLogin, o App.tsx vai perceber a mudança automaticamente!
-    } catch (error: any) {
-      console.error(error);
-      if (error.code === 'auth/invalid-credential') alert("E-mail ou senha incorretos.");
-      else alert("Erro ao entrar: " + error.message);
-      setLoading(false);
+      await acao();
+    } catch (e: any) {
+      setErro(e?.message || 'Não consegui entrar agora. Tente de novo em instantes.');
+    } finally {
+      setOcupado(false);
     }
   };
 
-  const handleRegisterSubmit = async (e: React.FormEvent) => {
+  const enviar = (e: React.FormEvent) => {
     e.preventDefault();
-    
-    if (!username.startsWith('@')) {
-      alert("O nome de usuário deve começar com @ (ex: @teacherfred)");
-      return;
-    }
-
-    setLoading(true);
-
-    try {
-      // 1. Cria o usuário na Autenticação do Firebase (Email/Senha)
-      const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-      const user = userCredential.user;
-
-      // 2. Atualiza o perfil básico (Nome)
-      await updateProfile(user, {
-        displayName: fullName
-      });
-
-      // 3. Salva os dados extras (Idade, Sexo, Foto, Username) no Banco de Dados (Firestore)
-      // Criamos um documento na coleção 'users' com o mesmo ID do login
-      await setDoc(doc(db, "users", user.uid), {
-        id: user.uid,
-        name: fullName,
-        email: email,
-        username: username.toLowerCase(),
-        age: parseInt(age),
-        gender: gender,
-        photo: photo || null, // Firebase aceita string base64, embora não seja o ideal para apps gigantes, para o seu funciona bem!
-        role: 'teacher',
-        createdAt: new Date().toISOString()
-      });
-
-      // Sucesso! O App.tsx vai redirecionar sozinho.
-    } catch (error: any) {
-      console.error(error);
-      if (error.code === 'auth/email-already-in-use') alert("Este e-mail já está em uso.");
-      else if (error.code === 'auth/weak-password') alert("A senha deve ter pelo menos 6 caracteres.");
-      else alert("Erro ao criar conta: " + error.message);
-      setLoading(false);
-    }
+    executar(async () => {
+      if (etapa === 'antigo') return entrarComLoginAntigo(email, senha);
+      if (etapa === 'vincular') return vincularContaAntiga(tokenGestao, email, senha);
+      const r = await entrarComGestao(email, senha);
+      if (r.status === 'precisa_vincular') {
+        setTokenGestao(r.tokenGestao);
+        setNome(r.nome.split(' ')[0]);
+        irPara('vincular');
+      }
+    });
   };
+
+  const criar = () => {
+    if (!window.confirm('Confirma que você nunca teve conta no LPG? Se já teve, volte e use o login antigo: suas aulas e turmas estão nele.')) return;
+    executar(() => criarContaNova(tokenGestao));
+  };
+
+  const esqueciAntiga = () => {
+    if (!email.trim()) { setErro('Digite seu e-mail antigo do LPG primeiro.'); return; }
+    executar(async () => {
+      await redefinirSenhaAntiga(email);
+      setAviso('Se este e-mail tiver conta no LPG, você vai receber um link para criar uma senha nova. Depois volte aqui e use essa senha.');
+    });
+  };
+
+  const textos = {
+    entrar: { titulo: 'Entre com seu login da Gestão', apoio: 'É o mesmo e-mail e a mesma senha da Freedom Gestão.', botao: 'Entrar' },
+    vincular: { titulo: `${nome ? `${nome}, não` : 'Não'} achei sua conta do LPG`, apoio: 'Se você já usava o LPG, entre com o e-mail e a senha de lá, só desta vez, para trazer suas aulas e turmas. Não lembra? Fale com a coordenação.', botao: 'Ligar e entrar' },
+    antigo: { titulo: 'Entre com o login antigo do LPG', apoio: 'Use só se o login da Gestão não funcionar.', botao: 'Entrar' },
+  }[etapa];
 
   return (
     <div className="min-h-screen bg-slate-950 flex items-center justify-center px-4 py-12 relative overflow-hidden font-sans">
       <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-freedom-orange/10 rounded-full blur-[120px] animate-pulse"></div>
-      
+
       <div className="max-w-md w-full z-10">
-        <div className="text-center mb-10 space-y-2">
+        <div className="text-center mb-10">
           <h1 className="text-5xl font-black text-white tracking-tighter drop-shadow-[0_0_20px_rgba(247,147,30,0.3)]">
             FREEDOM<span className="text-freedom-orange">LPG</span>
           </h1>
-          <p className="text-freedom-orange font-bold text-[11px] uppercase tracking-[0.4em] mt-4">
-            The future of lesson generation
-          </p>
         </div>
 
         <div className="bg-white/5 backdrop-blur-2xl p-8 lg:p-10 rounded-[3rem] border border-white/10 shadow-2xl">
-          <form onSubmit={isRegistering ? handleRegisterSubmit : handleLoginSubmit} className="space-y-5">
-            
-            {isRegistering && (
-              <div className="flex flex-col items-center mb-6">
-                <div 
-                  onClick={() => photoInputRef.current?.click()}
-                  className="w-24 h-24 rounded-3xl bg-white/10 border-2 border-dashed border-white/20 flex items-center justify-center cursor-pointer overflow-hidden group hover:border-freedom-orange transition-all"
-                >
-                  {photo ? (
-                    <img src={photo} alt="Preview" className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="text-white/40 flex flex-col items-center">
-                      <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6" /></svg>
-                      <span className="text-[8px] font-black uppercase mt-1">Add Photo</span>
-                    </div>
-                  )}
-                </div>
-                <input type="file" ref={photoInputRef} className="hidden" accept="image/*" onChange={handlePhotoSelect} />
-              </div>
-            )}
+          <h2 className="text-xl font-bold text-white">{textos.titulo}</h2>
+          <p className="text-sm text-gray-300 mt-2 mb-6">{textos.apoio}</p>
 
-            {isRegistering && (
-              <>
-                <div>
-                  <label className="block text-[9px] font-black text-gray-400 uppercase tracking-widest mb-2 ml-1">Nome Completo</label>
-                  <input
-                    type="text"
-                    required
-                    className="w-full p-4 bg-white/5 border border-white/10 rounded-2xl outline-none text-white text-sm focus:border-freedom-orange transition-colors"
-                    placeholder="John Doe"
-                    value={fullName}
-                    onChange={e => setFullName(e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className="block text-[9px] font-black text-gray-400 uppercase tracking-widest mb-2 ml-1">@username</label>
-                  <input
-                    type="text"
-                    required
-                    className="w-full p-4 bg-white/5 border border-white/10 rounded-2xl outline-none text-white text-sm focus:border-freedom-orange transition-colors"
-                    placeholder="@teachername"
-                    value={username}
-                    onChange={e => setUsername(e.target.value)}
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-[9px] font-black text-gray-400 uppercase tracking-widest mb-2 ml-1">Idade</label>
-                    <input
-                      type="number"
-                      required
-                      className="w-full p-4 bg-white/5 border border-white/10 rounded-2xl outline-none text-white text-sm focus:border-freedom-orange"
-                      value={age}
-                      onChange={e => setAge(e.target.value)}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[9px] font-black text-gray-400 uppercase tracking-widest mb-2 ml-1">Sexo</label>
-                    <select
-                      required
-                      className="w-full p-4 bg-white/5 border border-white/10 rounded-2xl outline-none text-white text-sm focus:border-freedom-orange appearance-none"
-                      value={gender}
-                      onChange={e => setGender(e.target.value)}
-                    >
-                      <option value="" className="bg-slate-900">Selecione</option>
-                      <option value="Male" className="bg-slate-900">Masculino</option>
-                      <option value="Female" className="bg-slate-900">Feminino</option>
-                    </select>
-                  </div>
-                </div>
-              </>
-            )}
-
+          <form onSubmit={enviar} className="space-y-5">
             <div>
-              <label className="block text-[9px] font-black text-gray-400 uppercase tracking-widest mb-2 ml-1">E-mail</label>
-              <input
-                type="text"
-                required
-                className="w-full p-4 bg-white/5 border border-white/10 rounded-2xl outline-none text-white text-sm focus:border-freedom-orange transition-colors"
-                placeholder="teacher@freedom.com"
-                value={email}
-                onChange={e => setEmail(e.target.value)}
-              />
+              <label htmlFor="email" className={labelCls}>E-mail</label>
+              <input id="email" type="email" required autoComplete="email" className={inputCls}
+                value={email} onChange={e => setEmail(e.target.value)} />
             </div>
             <div>
-              <label className="block text-[9px] font-black text-gray-400 uppercase tracking-widest mb-2 ml-1">Senha</label>
-              <input
-                type="password"
-                required
-                className="w-full p-4 bg-white/5 border border-white/10 rounded-2xl outline-none text-white text-sm focus:border-freedom-orange transition-colors"
-                placeholder="••••••••"
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-              />
+              <label htmlFor="senha" className={labelCls}>Senha</label>
+              <input id="senha" type="password" required autoComplete="current-password" className={inputCls}
+                value={senha} onChange={e => setSenha(e.target.value)} />
             </div>
 
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full bg-freedom-orange text-white py-5 rounded-2xl font-black text-[11px] uppercase tracking-widest hover:brightness-110 active:scale-95 transition-all flex items-center justify-center shadow-lg shadow-freedom-orange/20 mt-4"
-            >
-              {loading ? <div className="w-5 h-5 border-2 border-white/20 border-t-white rounded-full animate-spin"></div> : (isRegistering ? "Criar Minha Conta" : "Acessar Plataforma")}
+            {erro && <p role="alert" className="text-sm text-red-300 bg-red-500/10 border border-red-400/30 rounded-2xl p-4">{erro}</p>}
+            {aviso && <p role="status" className="text-sm text-green-200 bg-green-500/10 border border-green-400/30 rounded-2xl p-4">{aviso}</p>}
+
+            <button type="submit" disabled={ocupado}
+              className="w-full bg-freedom-orange text-white py-4 rounded-2xl font-bold text-base hover:brightness-110 active:scale-95 transition-all flex items-center justify-center shadow-lg shadow-freedom-orange/20 disabled:opacity-70">
+              {ocupado ? <div aria-label="Entrando" className="w-6 h-6 border-2 border-white/20 border-t-white rounded-full animate-spin"></div> : textos.botao}
             </button>
           </form>
 
-          <div className="mt-8 pt-6 border-t border-white/5 text-center">
-            <button 
-              onClick={() => setIsRegistering(!isRegistering)} 
-              className="text-[10px] text-gray-400 font-bold uppercase hover:text-freedom-orange transition-colors tracking-widest"
-            >
-              {isRegistering ? "Já tenho uma conta? Entrar" : "Ainda não tem conta? Cadastrar-se"}
-            </button>
+          <div className="mt-8 pt-6 border-t border-white/10 flex flex-col items-center gap-4 text-center">
+            {etapa === 'entrar'
+              ? <p className="text-sm text-gray-300">Esqueceu a senha? Peça para a coordenação.</p>
+              : <button type="button" onClick={esqueciAntiga} disabled={ocupado} className={linkCls}>Esqueci a senha antiga</button>}
+            {etapa === 'entrar' && (
+              <button type="button" onClick={() => irPara('antigo')} disabled={ocupado} className={linkCls}>Entrar com o login antigo do LPG</button>
+            )}
+            {etapa === 'vincular' && (
+              <button type="button" onClick={criar} disabled={ocupado} className={linkCls}>Nunca tive conta no LPG</button>
+            )}
+            {etapa !== 'entrar' && (
+              <button type="button" onClick={() => irPara('entrar')} disabled={ocupado} className={linkCls}>Voltar</button>
+            )}
           </div>
         </div>
       </div>
