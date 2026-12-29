@@ -34,11 +34,12 @@ const { getFirestore } = require("firebase-admin/firestore");
 const GESTAO_PROJECT_ID = "freedom-gestao";
 const FUNCOES_LIBERADAS = ["dono", "professor"];
 
-// Pessoas com DOIS logins na Gestão (confirmado pelo Matheus em
-// 29/12/2026). O segundo login abre a mesma conta do LPG que o principal.
+// Pessoas com MAIS DE UM login na Gestão (confirmado pelo Matheus em
+// 29/12/2026). Os outros logins abrem a mesma conta do LPG que o principal.
 // São os códigos internos dos acessos; não dão entrada a nada.
 const LOGIN_PRINCIPAL = {
   vhmN5dK8MJewOVG5GNqlqZ2UKo72: "LXtVjU5Ne2eJ3CXStDmuIFOR1qe2", // Luísa -> Luisa Caser
+  OIMwMNe2nZaCnWdge8BGcrl43yt2: "DpLLF1FK2rNAOgberYyLDX16ayk2", // Admin -> Matheus Almeida
   z8y2FsISv1Yk5rziEWOK5tm5mEp1: "DpLLF1FK2rNAOgberYyLDX16ayk2", // Matheus -> Matheus Almeida
 };
 
@@ -279,22 +280,6 @@ const contaIndicada = async (db, auth, gestaoUid, ficha) => {
   return conta;
 };
 
-// O dono da escola na Gestão abre a conta de administrador do LPG, sem
-// precisar lembrar o e-mail dela. Só quando existe UMA conta admin: com
-// duas ou mais, ninguém é escolhido e a tela pergunta.
-const contaDoDono = async (db, auth, gestaoUid, ficha) => {
-  if (ficha.role !== "dono") return null;
-  const admins = (await db.collection("users").where("role", "==", "admin").limit(2).get()).docs;
-  if (admins.length !== 1) {
-    console.log(`[login-gestao] dono: ${admins.length === 0 ? "nenhuma conta" : "mais de uma conta"} admin no LPG`);
-    return null;
-  }
-  const conta = await auth.getUser(admins[0].ref.id).catch(() => null);
-  const dono = conta?.customClaims?.gestaoUid;
-  if (!conta || conta.disabled || (dono && principal(dono) !== gestaoUid)) return null;
-  return conta;
-};
-
 // Põe o nome completo no perfil e assina as aulas antigas da conta. Só
 // mexe nas que estão como "Freedom Teacher" e só no campo authorName. Se
 // falhar, a pessoa entra do mesmo jeito e a próxima entrada tenta de novo.
@@ -372,9 +357,13 @@ const assinarAulasAntigas = async (db, auth, gestaoUid) => {
   }
 };
 
-const entrarNaConta = async (auth, conta) => {
+// O painel de administrador depende do LOGIN usado: só o dono na Gestão
+// recebe a marca lpgAdmin, que vai assinada dentro do token e não pode ser
+// forjada no navegador. A mesma conta aberta pelo login de professor
+// continua como teacher.
+const entrarNaConta = async (auth, conta, ficha) => {
   if (conta.disabled) throw new HttpError(403, "Sua conta do LPG está desativada. Fale com a coordenação da Freedom.");
-  return { status: "ok", token: await auth.createCustomToken(conta.uid) };
+  return { status: "ok", token: await auth.createCustomToken(conta.uid, ficha.role === "dono" ? { lpgAdmin: true } : undefined) };
 };
 
 const usernameLivre = async (db, base) => {
@@ -410,7 +399,7 @@ exports.handler = async (event) => {
     if (ligada && (await temPerfil(db, ligada.uid) || await temConteudo(db, ligada.uid))) {
       await corrigirAssinatura(db, auth, gestaoUid, ligada);
       await assinarAulasAntigas(db, auth, gestaoUid);
-      return responder(200, await entrarNaConta(auth, ligada));
+      return responder(200, await entrarNaConta(auth, ligada, ficha));
     }
 
     if (body.action === "vincular") {
@@ -420,15 +409,7 @@ exports.handler = async (event) => {
         throw new HttpError(409, "Essa conta do LPG está vazia, sem aulas nem turmas. Você deve ter outra: tente outro e-mail.");
       }
       await vincularConta(auth, conta, gestaoUid, ligada);
-      return responder(200, await entrarNaConta(auth, conta));
-    }
-
-    if (body.action === "entrar") {
-      const admin = await contaDoDono(db, auth, gestaoUid, ficha);
-      if (admin) {
-        await vincularConta(auth, admin, gestaoUid, ligada);
-        return responder(200, await entrarNaConta(auth, admin));
-      }
+      return responder(200, await entrarNaConta(auth, conta, ficha));
     }
 
     const mesmoEmail = await contaPorEmail(auth, ficha.email);
@@ -436,7 +417,7 @@ exports.handler = async (event) => {
     if (body.action === "entrar") {
       if (mesmoEmail && await temPerfil(db, mesmoEmail.uid) && await temConteudo(db, mesmoEmail.uid)) {
         await vincularConta(auth, mesmoEmail, gestaoUid, ligada);
-        return responder(200, await entrarNaConta(auth, mesmoEmail));
+        return responder(200, await entrarNaConta(auth, mesmoEmail, ficha));
       }
       const mesmoNome = await contaIndicada(db, auth, gestaoUid, ficha)
         || await contaPorNome(db, auth, gestaoUid, ficha, body.tokenGestao);
@@ -444,7 +425,7 @@ exports.handler = async (event) => {
         await vincularConta(auth, mesmoNome, gestaoUid, ligada);
         await corrigirAssinatura(db, auth, gestaoUid, mesmoNome);
         await assinarAulasAntigas(db, auth, gestaoUid);
-        return responder(200, await entrarNaConta(auth, mesmoNome));
+        return responder(200, await entrarNaConta(auth, mesmoNome, ficha));
       }
       return responder(200, { status: "precisa_vincular", nome: ficha.nome });
     }
@@ -457,7 +438,7 @@ exports.handler = async (event) => {
           await auth.updateUser(mesmoEmail.uid, { displayName: ficha.nome || "Teacher" });
         }
         await vincularConta(auth, mesmoEmail, gestaoUid, ligada);
-        return responder(200, await entrarNaConta(auth, mesmoEmail));
+        return responder(200, await entrarNaConta(auth, mesmoEmail, ficha));
       }
       const conta = await auth.createUser({ email: ficha.email || undefined, displayName: ficha.nome || "Teacher" });
       try {
@@ -469,7 +450,7 @@ exports.handler = async (event) => {
         await auth.deleteUser(conta.uid).catch(() => {});
         throw e;
       }
-      return responder(200, await entrarNaConta(auth, conta));
+      return responder(200, await entrarNaConta(auth, conta, ficha));
     }
     return responder(400, { error: "Pedido inválido." });
   } catch (e) {

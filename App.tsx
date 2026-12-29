@@ -49,6 +49,15 @@ const App: React.FC = () => {
           console.error("Erro ao buscar perfil do usuário", error);
         }
 
+        // Quem entrou com o login de dono da Gestão recebe o painel de
+        // administrador (marca posta por netlify/functions/login-gestao).
+        try {
+          const { claims } = await firebaseUser.getIdTokenResult();
+          if (claims.lpgAdmin === true) role = 'admin';
+        } catch (error) {
+          console.error("Erro ao conferir o acesso de administrador", error);
+        }
+
         const appUser: User = {
           id: firebaseUser.uid,
           name: firebaseUser.displayName || 'Teacher',
