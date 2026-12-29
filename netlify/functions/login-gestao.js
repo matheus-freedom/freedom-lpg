@@ -279,6 +279,22 @@ const contaIndicada = async (db, auth, gestaoUid, ficha) => {
   return conta;
 };
 
+// O dono da escola na Gestão abre a conta de administrador do LPG, sem
+// precisar lembrar o e-mail dela. Só quando existe UMA conta admin: com
+// duas ou mais, ninguém é escolhido e a tela pergunta.
+const contaDoDono = async (db, auth, gestaoUid, ficha) => {
+  if (ficha.role !== "dono") return null;
+  const admins = (await db.collection("users").where("role", "==", "admin").limit(2).get()).docs;
+  if (admins.length !== 1) {
+    console.log(`[login-gestao] dono: ${admins.length === 0 ? "nenhuma conta" : "mais de uma conta"} admin no LPG`);
+    return null;
+  }
+  const conta = await auth.getUser(admins[0].ref.id).catch(() => null);
+  const dono = conta?.customClaims?.gestaoUid;
+  if (!conta || conta.disabled || (dono && principal(dono) !== gestaoUid)) return null;
+  return conta;
+};
+
 // Põe o nome completo no perfil e assina as aulas antigas da conta. Só
 // mexe nas que estão como "Freedom Teacher" e só no campo authorName. Se
 // falhar, a pessoa entra do mesmo jeito e a próxima entrada tenta de novo.
@@ -405,6 +421,14 @@ exports.handler = async (event) => {
       }
       await vincularConta(auth, conta, gestaoUid, ligada);
       return responder(200, await entrarNaConta(auth, conta));
+    }
+
+    if (body.action === "entrar") {
+      const admin = await contaDoDono(db, auth, gestaoUid, ficha);
+      if (admin) {
+        await vincularConta(auth, admin, gestaoUid, ligada);
+        return responder(200, await entrarNaConta(auth, admin));
+      }
     }
 
     const mesmoEmail = await contaPorEmail(auth, ficha.email);
