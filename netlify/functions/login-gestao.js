@@ -309,6 +309,46 @@ const corrigirAssinatura = async (db, auth, gestaoUid, conta) => {
   }
 };
 
+// ─── Mutirão: aulas antigas assinadas como "Freedom Teacher" ─────────
+// Cada aula recebe a assinatura mais recente que o DONO DELA já usa nas
+// outras aulas da mesma conta. Conta sem nenhuma aula assinada fica como
+// está (as 5 não identificadas; decisão do Matheus, 29/12/2026).
+//
+// Roda quando o Matheus entra, para não esperar cada professor sair e
+// entrar de novo: muitos estão conectados há meses.
+const QUEM_DISPARA_MUTIRAO = "DpLLF1FK2rNAOgberYyLDX16ayk2"; // Matheus Almeida
+const GENERICOS = ["", "Freedom Teacher", "Teacher", "Administrador"];
+
+const assinarAulasAntigas = async (db, gestaoUid) => {
+  if (gestaoUid !== QUEM_DISPARA_MUTIRAO) return;
+  try {
+    const semNome = await db.collection("plans").where("authorName", "==", "Freedom Teacher").select("userId").get();
+    const porDono = {};
+    semNome.docs.forEach((d) => {
+      const dono = d.data().userId;
+      if (dono) (porDono[dono] = porDono[dono] || []).push(d.ref);
+    });
+    let total = 0;
+    for (const [dono, refs] of Object.entries(porDono)) {
+      const dele = await db.collection("plans").where("userId", "==", dono).select("authorName", "createdAt").get();
+      const assinada = dele.docs.map((d) => d.data())
+        .filter((a) => !GENERICOS.includes((a.authorName || "").trim()))
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0];
+      if (!assinada) continue;
+      for (let i = 0; i < refs.length; i += 400) {
+        const lote = db.batch();
+        refs.slice(i, i + 400).forEach((ref) => lote.update(ref, { authorName: assinada.authorName }));
+        await lote.commit();
+      }
+      total += refs.length;
+      console.log(`[login-gestao] mutirão: ${refs.length} aula(s) -> ${assinada.authorName}`);
+    }
+    if (total) console.log(`[login-gestao] mutirão: ${total} de ${semNome.docs.length} assinadas`);
+  } catch (e) {
+    console.error("[login-gestao] mutirão:", e?.message);
+  }
+};
+
 const entrarNaConta = async (auth, conta) => {
   if (conta.disabled) throw new HttpError(403, "Sua conta do LPG está desativada. Fale com a coordenação da Freedom.");
   return { status: "ok", token: await auth.createCustomToken(conta.uid) };
@@ -346,6 +386,7 @@ exports.handler = async (event) => {
     // (Conta sem perfil mas COM aulas é real: há professor que nunca pôs o nome.)
     if (ligada && (await temPerfil(db, ligada.uid) || await temConteudo(db, ligada.uid))) {
       await corrigirAssinatura(db, auth, gestaoUid, ligada);
+      await assinarAulasAntigas(db, gestaoUid);
       return responder(200, await entrarNaConta(auth, ligada));
     }
 
@@ -371,6 +412,7 @@ exports.handler = async (event) => {
       if (mesmoNome) {
         await vincularConta(auth, mesmoNome, gestaoUid, ligada);
         await corrigirAssinatura(db, auth, gestaoUid, mesmoNome);
+        await assinarAulasAntigas(db, gestaoUid);
         return responder(200, await entrarNaConta(auth, mesmoNome));
       }
       return responder(200, { status: "precisa_vincular", nome: ficha.nome });
