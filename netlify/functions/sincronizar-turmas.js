@@ -11,6 +11,7 @@
 // Pedido: { tokenGestao, turmaId?, gravar?, automatica? }
 //   turmaId  só essa turma (depois de salvar uma chamada)
 //   gravar   sem isso é ENSAIO: devolve o relatório e não grava nada
+//   listar   só responde quais aulas do LPG estão no caminho da turmaId
 //   automatica  a que roda sozinha uma vez por dia
 //
 // Da Gestão só saem dados da turma e das aulas. Dos alunos, apenas a
@@ -18,7 +19,7 @@
 // ============================================================
 const { HttpError, iniciar, conferirToken, buscarFicha, principal, contaPorNome, contaPorEmail, temPerfil, temConteudo, GESTAO_PROJECT_ID } =
   require("./login-gestao").interno;
-const { lerChamadas, montarTurma, linksDaAula, nivelBruto, nivelLpg, horarios } = require("./lib/caminho");
+const { lerChamadas, montarTurma, aulasDaPasta, linksDaAula, nivelBruto, nivelLpg, horarios } = require("./lib/caminho");
 
 const ORIGENS = ["https://freedom-gestao.netlify.app", "https://gestao.freedom.app.br"];
 const PODE_TUDO = ["dono", "secretaria"];
@@ -61,7 +62,7 @@ const lerGestao = async (token, turmaId) => {
   const so = turmaId ? ["turmaId", turmaId] : null;
   const [turmas, aulas, matriculas, usuarios] = await Promise.all([
     turmaId ? lerTurma(token, turmaId) : consultar(token, "turmas", CAMPOS_TURMA),
-    consultar(token, "aulas", ["turmaId", "data", "sessao", "conteudo", "homework", "observacoes", "todosAusentes", "remarcada"], so),
+    consultar(token, "aulas", ["turmaId", "data", "sessao", "conteudo", "homework", "observacoes", "lpg", "todosAusentes", "remarcada"], so),
     consultar(token, "matriculas", ["turmaId", "dataEntrada", "dataSaida"], so),
     consultar(token, "usuarios", ["nome", "email", "role", "ativo", "professorId"]),
   ]);
@@ -163,6 +164,12 @@ exports.handler = async (event) => {
     const turmaId = typeof body.turmaId === "string" && /^[\w-]{1,80}$/.test(body.turmaId) ? body.turmaId : null;
     if (body.turmaId && !turmaId) return responder(400, { error: "Pedido inválido." });
     await buscarFicha(uid, token, turmaId ? PODE_UMA : PODE_TUDO);
+
+    if (body.listar) {
+      if (!turmaId) return responder(400, { error: "Pedido inválido." });
+      const pastas = await db.collection("turmas").where("gestaoId", "==", turmaId).limit(1).get();
+      return responder(200, { aulas: pastas.empty ? [] : aulasDaPasta(pastas.docs[0].data()) });
+    }
 
     // A sincronização diária só vale depois que o dono fez a primeira.
     if (body.automatica && (await db.collection("turmas").where("criadaPelaGestao", "==", true).limit(1).get()).empty) {

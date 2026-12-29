@@ -49,8 +49,12 @@ const posicao = (nivel, tema) => {
 
 // ── Links do LPG escritos na chamada ─────────────────────────
 const LINK = /freedomlpg\.netlify\.app\/?#?\/?(?:lesson|classroom|worksheet)\/([a-z0-9-]{8,60})/gi;
-const linksDaAula = (a) => [...new Set([a.conteudo, a.homework, a.observacoes]
-  .flatMap((t) => [...(t || "").matchAll(LINK)].map((m) => m[1])))];
+// Vem primeiro a aula reconhecida pela própria Gestão (campo `lpg`); o
+// link colado no texto continua valendo para as chamadas antigas.
+const linksDaAula = (a) => [...new Set([
+  ...(/^[a-z0-9-]{8,60}$/i.test(a.lpg?.id || "") ? [a.lpg.id] : []),
+  ...[a.conteudo, a.homework, a.observacoes].flatMap((t) => [...(t || "").matchAll(LINK)].map((m) => m[1])),
+])];
 const semLinks = (t) => (t || "").replace(/https?:\/\/\S+/g, " ").replace(/\s+/g, " ").trim();
 
 // ── Dados da turma ───────────────────────────────────────────
@@ -95,7 +99,7 @@ const dadosDaTurma = (t, nAlunos) => {
 // planos: Map(id da aula no LPG -> resumo) já conferidos no banco.
 const lerChamadas = (t, aulas, planos, hoje) => {
   const dado = {}; // nível -> Map(posição -> { aula, data, plan })
-  const extras = [], foraDaSequencia = [], linksPerdidos = [], usados = new Set();
+  const extras = [], foraDaSequencia = [], linksPerdidos = [], usados = new Set(), citadas = new Map();
   const atual = nivelLpg(nivelBruto(t));
   const ordenadas = aulas
     .filter((a) => a.data <= hoje && !a.todosAusentes && !a.remarcada)
@@ -104,6 +108,7 @@ const lerChamadas = (t, aulas, planos, hoje) => {
   for (const a of ordenadas) {
     const nivel = nivelLpg(nivelBruto(t, a.data)) || atual;
     const tema = semLinks(a.conteudo);
+    linksDaAula(a).forEach((id) => citadas.has(id) || citadas.set(id, { aula: a.id, data: a.data }));
     const links = linksDaAula(a).filter((id) => {
       if (!planos.has(id)) { linksPerdidos.push(id); return false; }
       return !usados.has(id);
@@ -130,7 +135,7 @@ const lerChamadas = (t, aulas, planos, hoje) => {
       });
     }
   }
-  return { dado, extras, foraDaSequencia, linksPerdidos };
+  return { dado, extras, foraDaSequencia, linksPerdidos, citadas };
 };
 
 // ── Aplicar no caminho ───────────────────────────────────────
@@ -173,7 +178,15 @@ const montarCaminho = ({ turma, existente, leitura, agora }) => {
     const antesDe = !criada || nivelLpg(bruto) !== bruto.toUpperCase() ? 0 : dado.size ? Math.min(...dado.keys()) : Math.max(0, cap);
 
     for (const s of lista) {
-      if (s.isExtra) continue;
+      if (s.isExtra) {
+        // Aula extra do professor: é dada quando a chamada cita a aula dela.
+        if (s.id.startsWith("gx_") || !s.plan) continue;
+        const c = leitura.citadas.get(s.plan.id);
+        if (s.gestao && s.gestao !== c?.aula) tirarMarca(s);
+        if (c && !s.taught) Object.assign(s, { taught: true, gestao: c.aula });
+        if (c && (s.gestao || !s.taughtAt)) s.taughtAt = c.data;
+        continue;
+      }
       const d = dado.get(s.curriculumIndex);
       const marca = d ? d.aula : s.curriculumIndex !== null && s.curriculumIndex < antesDe ? "antes" : null;
       if (s.gestao && s.gestao !== marca) tirarMarca(s);
@@ -188,7 +201,7 @@ const montarCaminho = ({ turma, existente, leitura, agora }) => {
 
     const extras = leitura.extras.filter((x) => x.nivel === nivel && !ocupados.has(x.plan.id));
     const ids = new Set(extras.map((x) => x.id));
-    const final = lista.filter((s) => !(s.isExtra && s.gestao && !ids.has(s.id) && !s.note && (!s.plan || s.plan.source === "gestao")));
+    const final = lista.filter((s) => !(s.id.startsWith("gx_") && !ids.has(s.id) && !s.note && (!s.plan || s.plan.source === "gestao")));
     for (const x of extras) {
       if (final.some((s) => s.id === x.id)) continue;
       const novo = {
@@ -225,8 +238,19 @@ const montarTurma = ({ turma, existente, dono, nAlunos, leitura, agora }) => {
   const igual = existente && estavel(limpar({ ...existente, updatedAt: 0 })) === estavel({ ...nova, updatedAt: 0 });
   return { turma: { ...nova, updatedAt: igual ? existente.updatedAt : agora }, mudou: !igual };
 };
+// ── Aulas que o professor pôs na turma, para a chamada da Gestão ─────
+// `tema` sai em português, igual à lista da chamada.
+const aulasDaPasta = (pasta) => (pasta.slots || []).filter((s) => s.plan).map((s) => {
+  const nivel = s.level || pasta.level;
+  const par = s.curriculumIndex != null && CURRICULO[nivel]?.[s.curriculumIndex];
+  return {
+    id: s.plan.id, titulo: s.plan.title, nivel, tema: par ? par[1] : s.grammarTopic,
+    dada: !!s.taught, data: s.taughtAt || null, aula: s.gestao || null,
+  };
+});
+
 // Compara sem depender da ordem dos campos (o Firestore devolve em outra).
 const estavel = (v) => Array.isArray(v) ? `[${v.map(estavel).join()}]`
   : v && typeof v === "object" ? `{${Object.keys(v).sort().map((k) => `${k}:${estavel(v[k])}`).join()}}` : JSON.stringify(v);
 
-module.exports = { nivelBruto, nivelLpg, horarios, dadosDaTurma, linksDaAula, lerChamadas, montarTurma, posicao, semLinks };
+module.exports = { nivelBruto, nivelLpg, horarios, dadosDaTurma, linksDaAula, lerChamadas, montarTurma, aulasDaPasta, posicao, semLinks };
