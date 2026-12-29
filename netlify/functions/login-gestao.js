@@ -32,7 +32,7 @@ const { getAuth } = require("firebase-admin/auth");
 const { getFirestore } = require("firebase-admin/firestore");
 
 const GESTAO_PROJECT_ID = "freedom-gestao";
-const FUNCOES_LIBERADAS = ["dono", "secretaria", "professor"];
+const FUNCOES_LIBERADAS = ["dono", "professor"];
 
 // Pessoas com DOIS logins na Gestão (confirmado pelo Matheus em
 // 29/12/2026). O segundo login abre a mesma conta do LPG que o principal.
@@ -40,6 +40,13 @@ const FUNCOES_LIBERADAS = ["dono", "secretaria", "professor"];
 const LOGIN_PRINCIPAL = {
   vhmN5dK8MJewOVG5GNqlqZ2UKo72: "LXtVjU5Ne2eJ3CXStDmuIFOR1qe2", // Luísa -> Luisa Caser
   z8y2FsISv1Yk5rziEWOK5tm5mEp1: "DpLLF1FK2rNAOgberYyLDX16ayk2", // Matheus -> Matheus Almeida
+};
+
+// Conta do LPG sem nome cadastrado: não dá para achar pelo nome, então
+// apontamos uma aula dela, e a conta é a de quem criou essa aula.
+// Artur: conferido em 29/12/2026 pelas chamadas dele e pelo Matheus.
+const AULA_DA_CONTA = {
+  AXwHqUXEEJTaWmHy5JVFavE8j5z1: "mxql0cppba4ph4zg2v5", // Artur -> "Active Life: What Are You Doing Today?"
 };
 const principal = (uid) => LOGIN_PRINCIPAL[uid] || uid;
 
@@ -244,6 +251,28 @@ const criarPerfil = async (db, uid, ficha) => {
   });
 };
 
+const contaIndicada = async (db, auth, gestaoUid, ficha) => {
+  const aulaId = AULA_DA_CONTA[gestaoUid];
+  if (!aulaId) return null;
+  const aula = await db.collection("plans").doc(aulaId).get();
+  const uid = aula.exists && aula.data().userId;
+  const conta = uid && await auth.getUser(uid).catch(() => null);
+  const dono = conta?.customClaims?.gestaoUid;
+  if (!conta || conta.disabled || (dono && principal(dono) !== gestaoUid)) return null;
+
+  const perfil = await db.collection("users").doc(uid).get();
+  // Trava: se a conta for de administrador, ninguém entra nela por aqui.
+  if (perfil.exists && perfil.data().role === "admin") {
+    console.error("[login-gestao] conta indicada é admin; não liguei:", ficha.nome);
+    return null;
+  }
+  // Completa o cadastro, para as próximas aulas saírem com o nome.
+  if (!perfil.exists) await criarPerfil(db, uid, ficha);
+  else if (!perfil.data().name) await db.collection("users").doc(uid).update({ name: ficha.nome });
+  if (!conta.displayName) await auth.updateUser(uid, { displayName: ficha.nome });
+  return conta;
+};
+
 const entrarNaConta = async (auth, conta) => {
   if (conta.disabled) throw new HttpError(403, "Sua conta do LPG está desativada. Fale com a coordenação da Freedom.");
   return { status: "ok", token: await auth.createCustomToken(conta.uid) };
@@ -278,7 +307,7 @@ exports.handler = async (event) => {
     // Vale para as três ações: quem já tem vínculo entra na conta dele.
     // Vínculo com conta fantasma não conta: a pessoa escolhe de novo.
     const ligada = await contaVinculada(auth, gestaoUid);
-    // (Conta sem perfil mas COM aulas é real, como a do admin da escola.)
+    // (Conta sem perfil mas COM aulas é real: há professor que nunca pôs o nome.)
     if (ligada && (await temPerfil(db, ligada.uid) || await temConteudo(db, ligada.uid))) return responder(200, await entrarNaConta(auth, ligada));
 
     if (body.action === "vincular") {
@@ -298,7 +327,8 @@ exports.handler = async (event) => {
         await vincularConta(auth, mesmoEmail, gestaoUid, ligada);
         return responder(200, await entrarNaConta(auth, mesmoEmail));
       }
-      const mesmoNome = await contaPorNome(db, auth, gestaoUid, ficha, body.tokenGestao);
+      const mesmoNome = await contaIndicada(db, auth, gestaoUid, ficha)
+        || await contaPorNome(db, auth, gestaoUid, ficha, body.tokenGestao);
       if (mesmoNome) {
         await vincularConta(auth, mesmoNome, gestaoUid, ligada);
         return responder(200, await entrarNaConta(auth, mesmoNome));
