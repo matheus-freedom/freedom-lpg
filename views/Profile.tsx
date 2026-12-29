@@ -3,18 +3,12 @@ import { User } from '../types';
 import FredGuide from '../components/FredGuide';
 import { auth, db } from '../services/firebase';
 import { doc, getDoc, updateDoc } from 'firebase/firestore';
-import { updatePassword, EmailAuthProvider, reauthenticateWithCredential } from 'firebase/auth';
 
 const Profile: React.FC = () => {
   const [user, setUser] = useState<User | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [formData, setFormData] = useState<Partial<User>>({});
-  
-  // Estados para troca de senha
-  const [passwordData, setPasswordData] = useState({ current: '', new: '', confirm: '' });
-  const [showPassForm, setShowPassForm] = useState(false);
-  const [passLoading, setPassLoading] = useState(false);
   
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -74,43 +68,6 @@ const Profile: React.FC = () => {
       console.error("Erro ao atualizar:", error);
       alert("Erro ao salvar alterações.");
     }
-  };
-
-  const handleChangePassword = async () => {
-    if (passwordData.new !== passwordData.confirm) {
-      alert("A nova senha e a confirmação não conferem!");
-      return;
-    }
-    if (passwordData.new.length < 6) {
-      alert("A senha deve ter pelo menos 6 caracteres.");
-      return;
-    }
-    
-    setPassLoading(true);
-    const currentUser = auth.currentUser;
-
-    if (currentUser && currentUser.email) {
-      try {
-        // O Firebase exige re-autenticação antes de trocar senha (segurança)
-        const credential = EmailAuthProvider.credential(currentUser.email, passwordData.current);
-        await reauthenticateWithCredential(currentUser, credential);
-        
-        // Se a senha atual estiver certa, atualiza para a nova
-        await updatePassword(currentUser, passwordData.new);
-        
-        alert("Senha alterada com sucesso!");
-        setShowPassForm(false);
-        setPasswordData({ current: '', new: '', confirm: '' });
-      } catch (error: any) {
-        console.error("Erro ao mudar senha:", error);
-        if (error.code === 'auth/invalid-credential' || error.code === 'auth/wrong-password') {
-          alert("A senha atual está incorreta.");
-        } else {
-          alert("Erro ao mudar senha. Tente sair e entrar novamente.");
-        }
-      }
-    }
-    setPassLoading(false);
   };
 
   if (loading) return (
@@ -226,51 +183,12 @@ const Profile: React.FC = () => {
                 />
               </div>
 
-              {!showPassForm ? (
-                <button 
-                  onClick={() => setShowPassForm(true)}
-                  className="w-full p-4 border-2 border-dashed border-gray-200 rounded-2xl text-gray-400 font-bold text-xs uppercase hover:border-freedom-orange hover:text-freedom-orange transition-all"
-                >
-                  🔒 Alterar Senha de Acesso
-                </button>
-              ) : (
-                <div className="bg-orange-50 p-6 rounded-3xl border border-orange-100 space-y-4 animate-fadeIn">
-                  <div className="flex justify-between items-center mb-2">
-                    <h4 className="font-black text-[10px] uppercase text-freedom-orange tracking-widest">Alterar Senha</h4>
-                    <button onClick={() => setShowPassForm(false)} className="text-gray-400 hover:text-red-500">
-                      <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" /></svg>
-                    </button>
-                  </div>
-                  <input 
-                    type="password" 
-                    placeholder="Senha Atual" 
-                    className="w-full p-3 rounded-xl border border-orange-200 outline-none text-xs"
-                    value={passwordData.current}
-                    onChange={e => setPasswordData({ ...passwordData, current: e.target.value })}
-                  />
-                  <input 
-                    type="password" 
-                    placeholder="Nova Senha" 
-                    className="w-full p-3 rounded-xl border border-orange-200 outline-none text-xs"
-                    value={passwordData.new}
-                    onChange={e => setPasswordData({ ...passwordData, new: e.target.value })}
-                  />
-                  <input 
-                    type="password" 
-                    placeholder="Confirmar Nova Senha" 
-                    className="w-full p-3 rounded-xl border border-orange-200 outline-none text-xs"
-                    value={passwordData.confirm}
-                    onChange={e => setPasswordData({ ...passwordData, confirm: e.target.value })}
-                  />
-                  <button 
-                    onClick={handleChangePassword}
-                    disabled={passLoading}
-                    className="w-full bg-freedom-orange text-white py-3 rounded-xl font-black text-[10px] uppercase shadow-lg disabled:opacity-50"
-                  >
-                    {passLoading ? 'Processando...' : 'Atualizar Senha'}
-                  </button>
-                </div>
-              )}
+              {/* A senha é a da Gestão. Trocar a senha do LPG aqui não teria
+                  efeito no login, então a tela só explica onde trocar. */}
+              <div className="bg-orange-50 p-6 rounded-3xl border border-orange-100">
+                <h4 className="font-bold text-sm text-gray-700">Sua senha</h4>
+                <p className="text-sm text-gray-600 mt-1">É a mesma da Freedom Gestão. Para trocar, saia do LPG e clique em "Esqueci minha senha" na tela de entrada.</p>
+              </div>
             </div>
           </div>
         </div>

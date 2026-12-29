@@ -1,0 +1,199 @@
+// ============================================================
+// FREEDOMLPG — Netlify Function: login-gestao
+// ------------------------------------------------------------
+// Deixa o professor entrar no LPG com o login da Freedom Gestão,
+// SEM trocar a conta dele no LPG. Isso importa porque as aulas e as
+// turmas ficam presas ao código interno (uid) da conta do LPG: uma
+// conta nova começaria vazia.
+//
+// Como funciona:
+//   1. O navegador confere e-mail e senha direto no Firebase da
+//      Gestão e recebe um token (um "crachá" assinado pelo Google).
+//      A senha nunca passa por este servidor.
+//   2. Aqui conferimos o crachá e a ficha da pessoa na Gestão
+//      (existe? está ativa? tem função que usa o LPG?).
+//   3. Achamos a conta do LPG ligada a essa pessoa e devolvemos um
+//      token de entrada para ELA.
+//
+// O vínculo fica nas "custom claims" da conta do LPG (gestaoUid). Só o
+// servidor consegue gravar ali; se ficasse numa coleção do banco,
+// dependeríamos das regras do Firestore para ninguém forjar o próprio.
+//
+// Ações:
+//   entrar    já vinculado, ou mesmo e-mail nas duas -> entra
+//             senão -> { status: "precisa_vincular" }
+//   vincular  prova que é dono da conta antiga (token dela) e liga
+//   criar     professor que nunca usou o LPG
+// ============================================================
+
+const { initializeApp, getApps, cert } = require("firebase-admin/app");
+const { getAuth } = require("firebase-admin/auth");
+const { getFirestore } = require("firebase-admin/firestore");
+
+const GESTAO_PROJECT_ID = "freedom-gestao";
+const FUNCOES_LIBERADAS = ["dono", "secretaria", "professor"];
+
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+const iniciar = () => {
+  const apps = getApps();
+  const lpg = apps.find((a) => a.name === "[DEFAULT]") || initializeApp({
+    credential: cert({
+      projectId: process.env.FIREBASE_PROJECT_ID,
+      clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
+      privateKey: process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, "\n"),
+    }),
+  });
+  // Para CONFERIR um token da Gestão basta o nome do projeto: a
+  // assinatura é verificada com as chaves públicas do Google. Assim o
+  // LPG não guarda nenhuma chave com poder sobre a Gestão.
+  const gestao = apps.find((a) => a.name === "gestao") ||
+    initializeApp({ projectId: GESTAO_PROJECT_ID }, "gestao");
+  return { db: getFirestore(lpg), auth: getAuth(lpg), authGestao: getAuth(gestao) };
+};
+
+const conferirToken = async (auth, token, mensagem) => {
+  if (typeof token !== "string" || !token) throw new HttpError(401, mensagem);
+  try {
+    return await auth.verifyIdToken(token);
+  } catch (e) {
+    console.error("[login-gestao] token recusado:", e?.code || e?.message);
+    throw new HttpError(401, mensagem);
+  }
+};
+
+// Lê a ficha em usuarios/{uid} usando o token da PRÓPRIA pessoa: valem
+// as regras do Firestore da Gestão, sem acesso especial.
+const buscarFicha = async (uid, token) => {
+  const url = `https://firestore.googleapis.com/v1/projects/${GESTAO_PROJECT_ID}/databases/(default)/documents/usuarios/${encodeURIComponent(uid)}`;
+  let res;
+  try {
+    res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  } catch {
+    throw new HttpError(503, "Não consegui falar com a Gestão agora. Tente de novo em instantes.");
+  }
+  if (res.status === 404 || res.status === 403) {
+    throw new HttpError(403, "Seu acesso à Gestão não está liberado. Fale com a coordenação da Freedom.");
+  }
+  if (!res.ok) {
+    console.error("[login-gestao] ficha: status inesperado", res.status);
+    throw new HttpError(503, "Não consegui falar com a Gestão agora. Tente de novo em instantes.");
+  }
+  const f = (await res.json()).fields || {};
+  const ficha = {
+    nome: (f.nome?.stringValue || "").trim(),
+    // O e-mail vem da FICHA, que só o dono altera. O e-mail do token não
+    // serve: a própria pessoa pode trocá-lo no Firebase e, com isso,
+    // apontar para a conta de outro professor.
+    email: (f.email?.stringValue || "").trim().toLowerCase(),
+    role: f.role?.stringValue || "",
+    ativo: f.ativo?.booleanValue !== false,
+  };
+  if (!ficha.ativo) throw new HttpError(403, "Seu acesso está suspenso. Fale com a coordenação da Freedom.");
+  if (!FUNCOES_LIBERADAS.includes(ficha.role)) throw new HttpError(403, "Sua função na Gestão não inclui o LPG. Fale com a coordenação da Freedom.");
+  return ficha;
+};
+
+const contaVinculada = async (auth, gestaoUid) => {
+  let pagina;
+  do {
+    const lista = await auth.listUsers(1000, pagina);
+    const achou = lista.users.find((u) => u.customClaims?.gestaoUid === gestaoUid);
+    if (achou) return achou;
+    pagina = lista.pageToken;
+  } while (pagina);
+  return null;
+};
+
+const contaPorEmail = async (auth, email) => {
+  if (!email) return null;
+  try {
+    return await auth.getUserByEmail(email);
+  } catch (e) {
+    if (e?.code === "auth/user-not-found") return null;
+    throw e;
+  }
+};
+
+const vincularConta = async (auth, conta, gestaoUid) => {
+  const atual = conta.customClaims?.gestaoUid;
+  if (atual && atual !== gestaoUid) {
+    throw new HttpError(409, "Esta conta do LPG já está ligada a outra pessoa. Fale com a coordenação da Freedom.");
+  }
+  await auth.setCustomUserClaims(conta.uid, { ...(conta.customClaims || {}), gestaoUid });
+};
+
+const entrarNaConta = async (auth, conta) => {
+  if (conta.disabled) throw new HttpError(403, "Sua conta do LPG está desativada. Fale com a coordenação da Freedom.");
+  return { status: "ok", token: await auth.createCustomToken(conta.uid) };
+};
+
+const usernameLivre = async (db, base) => {
+  const raiz = "@" + (base.toLowerCase().replace(/[^a-z0-9._-]/g, "").slice(0, 25) || "teacher");
+  for (let i = 1; i < 50; i++) {
+    const tentativa = i === 1 ? raiz : `${raiz}${i}`;
+    const snap = await db.collection("users").where("username", "==", tentativa).limit(1).get();
+    if (snap.empty) return tentativa;
+  }
+  return `${raiz}${Date.now()}`;
+};
+
+exports.handler = async (event) => {
+  const headers = { "Content-Type": "application/json", "Cache-Control": "no-store" };
+  const responder = (statusCode, body) => ({ statusCode, headers, body: JSON.stringify(body) });
+
+  if (event.httpMethod !== "POST") return responder(405, { error: "Método não permitido." });
+  let body;
+  try { body = JSON.parse(event.body) || {}; } catch { return responder(400, { error: "Pedido inválido." }); }
+
+  try {
+    const { db, auth, authGestao } = iniciar();
+    const { uid: gestaoUid } = await conferirToken(authGestao, body.tokenGestao, "Sua sessão da Gestão expirou. Entre de novo.");
+    const ficha = await buscarFicha(gestaoUid, body.tokenGestao);
+
+    // Vale para as três ações: quem já tem vínculo entra na conta dele.
+    const jaLigada = await contaVinculada(auth, gestaoUid);
+    if (jaLigada) return responder(200, await entrarNaConta(auth, jaLigada));
+
+    if (body.action === "vincular") {
+      const { uid } = await conferirToken(auth, body.tokenLpg, "Não consegui confirmar sua conta antiga do LPG. Tente de novo.");
+      const conta = await auth.getUser(uid);
+      await vincularConta(auth, conta, gestaoUid);
+      return responder(200, await entrarNaConta(auth, conta));
+    }
+
+    const mesmoEmail = await contaPorEmail(auth, ficha.email);
+    if (mesmoEmail) {
+      await vincularConta(auth, mesmoEmail, gestaoUid);
+      return responder(200, await entrarNaConta(auth, mesmoEmail));
+    }
+
+    if (body.action === "entrar") return responder(200, { status: "precisa_vincular", nome: ficha.nome });
+
+    if (body.action === "criar") {
+      const nome = ficha.nome || "Teacher";
+      const conta = await auth.createUser({ email: ficha.email || undefined, displayName: nome });
+      try {
+        await db.collection("users").doc(conta.uid).set({
+          id: conta.uid, name: nome, email: ficha.email,
+          username: await usernameLivre(db, ficha.email.split("@")[0] || nome),
+          photo: null, role: "teacher", createdAt: new Date().toISOString(),
+        });
+        await auth.setCustomUserClaims(conta.uid, { gestaoUid });
+      } catch (e) {
+        // Sem perfil ou sem vínculo a conta ficaria pela metade.
+        await db.collection("users").doc(conta.uid).delete().catch(() => {});
+        await auth.deleteUser(conta.uid).catch(() => {});
+        throw e;
+      }
+      return responder(200, await entrarNaConta(auth, conta));
+    }
+    return responder(400, { error: "Pedido inválido." });
+  } catch (e) {
+    if (e instanceof HttpError) return responder(e.status, { error: e.message });
+    console.error("[login-gestao] erro inesperado:", e);
+    return responder(500, { error: "Algo deu errado ao entrar. Tente de novo em instantes." });
+  }
+};
