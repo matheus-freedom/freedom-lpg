@@ -19,6 +19,10 @@
 [functions.gemini-background]
   timeout = 900
 
+# Lê as turmas e chamadas da Gestão e grava em Minhas Turmas
+[functions.sincronizar-turmas]
+  timeout = 26
+
 # Inspirações semanais — dispara a background function todo domingo
 # às 21:00 UTC (= 18:00 em Brasília; o Brasil não tem horário de verão).
 # Cron é sempre avaliado em UTC pela Netlify.

@@ -180,7 +180,7 @@ export interface TurmaSlotPlan {
   isQuickLesson?: boolean;
   level?: CEFRLevel;
   grammarTopic?: string;
-  source: 'quick' | 'library' | 'suggestion';
+  source: 'quick' | 'library' | 'suggestion' | 'gestao';
   addedAt: number;
 }
 
@@ -195,6 +195,7 @@ export interface TurmaSlot {
   taughtAt?: string;              // 'AAAA-MM-DD'
   outsideLpg?: boolean;           // dada sem uma aula do LPG (ex.: antes da turma existir aqui)
   note?: string;                  // anotação livre do professor
+  gestao?: string;                // veio da chamada da Gestão (id da aula lá, ou 'antes'); gravado só pelo servidor
 }
 
 export interface Turma {
@@ -212,6 +213,10 @@ export interface Turma {
   startDate?: string;         // 'AAAA-MM-DD'
   notes?: string;
   slots: TurmaSlot[];
+  gestaoId?: string;          // turma ligada à Freedom Gestão (dias, horário, nível e alunos vêm de lá)
+  nivelDaGestao?: string;     // último nível visto lá (pode ser A0 ou Kids)
+  nomeDaGestao?: string;      // último nome gerado; enquanto `name` for igual, ele acompanha a Gestão
+  criadaPelaGestao?: boolean; // pasta criada pela sincronização
   previousTurmaId?: string;   // legado: elo entre pastas de níveis diferentes (não é mais criado)
   nextTurmaId?: string;
   createdAt: number;
