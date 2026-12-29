@@ -91,9 +91,8 @@ export const criarContaNova = async (tokenGestao: string): Promise<void> => {
   await chamar({ action: 'criar', tokenGestao });
 };
 
-// O e-mail de redefinição sai do Firebase da Gestão e vale para as duas.
-export const redefinirSenha = (email: string): Promise<void> =>
-  comConexaoTemporaria(gestaoConfig, async (temp) => {
+const enviarRedefinicao = (config: object, email: string): Promise<void> =>
+  comConexaoTemporaria(config, async (temp) => {
     try {
       await sendPasswordResetEmail(temp, email.trim());
     } catch (e: any) {
@@ -101,6 +100,11 @@ export const redefinirSenha = (email: string): Promise<void> =>
       throw traduzirErro(e, 'Confira o e-mail digitado.');
     }
   });
+
+// O e-mail de redefinição sai do Firebase da Gestão e vale para as duas.
+export const redefinirSenha = (email: string) => enviarRedefinicao(gestaoConfig, email);
+// Só para quem não lembra a senha antiga do LPG na hora de ligar as contas.
+export const redefinirSenhaAntiga = (email: string) => enviarRedefinicao(auth.app.options, email);
 
 // Saída de emergência durante a transição: o login antigo do LPG.
 export const entrarComLoginAntigo = async (email: string, senha: string): Promise<void> => {

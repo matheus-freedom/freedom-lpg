@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import {
-  criarContaNova, entrarComGestao, entrarComLoginAntigo, redefinirSenha, vincularContaAntiga,
+  criarContaNova, entrarComGestao, entrarComLoginAntigo, redefinirSenha, redefinirSenhaAntiga, vincularContaAntiga,
 } from '../services/loginGestao';
 
 // entrar   → login da Gestão (o caminho normal)
-// vincular → primeira vez, quando o e-mail do LPG é diferente do da Gestão
+// vincular → primeira vez, quando não dá para saber sozinho qual é a conta do LPG
 // antigo   → login antigo do LPG, enquanto durar a transição
 type Etapa = 'entrar' | 'vincular' | 'antigo';
 
@@ -58,16 +58,19 @@ const Login: React.FC = () => {
   };
 
   const esqueci = () => {
-    if (!email.trim()) { setErro('Digite seu e-mail da Gestão primeiro.'); return; }
+    const daGestao = etapa === 'entrar';
+    if (!email.trim()) { setErro(daGestao ? 'Digite seu e-mail da Gestão primeiro.' : 'Digite seu e-mail antigo do LPG primeiro.'); return; }
     executar(async () => {
-      await redefinirSenha(email);
-      setAviso('Se este e-mail tiver acesso à Gestão, você vai receber um link para criar uma senha nova. Ela vale para a Gestão e para o LPG.');
+      await (daGestao ? redefinirSenha : redefinirSenhaAntiga)(email);
+      setAviso(daGestao
+        ? 'Se este e-mail tiver acesso à Gestão, você vai receber um link para criar uma senha nova. Ela vale para a Gestão e para o LPG.'
+        : 'Se este e-mail tiver conta no LPG, você vai receber um link para criar uma senha nova. Depois volte aqui e use essa senha.');
     });
   };
 
   const textos = {
     entrar: { titulo: 'Entre com seu login da Gestão', apoio: 'É o mesmo e-mail e a mesma senha da Freedom Gestão.', botao: 'Entrar' },
-    vincular: { titulo: `${nome ? `${nome}, falta` : 'Falta'} ligar sua conta antiga`, apoio: 'Digite o e-mail e a senha que você usava no LPG. É só desta vez, para trazer suas aulas e turmas.', botao: 'Ligar e entrar' },
+    vincular: { titulo: `${nome ? `${nome}, falta` : 'Falta'} ligar sua conta antiga`, apoio: 'Digite o e-mail e a senha que você usava no LPG. O e-mail pode ser diferente do da Gestão. É só desta vez, para trazer suas aulas e turmas.', botao: 'Ligar e entrar' },
     antigo: { titulo: 'Entre com o login antigo do LPG', apoio: 'Use só se o login da Gestão não funcionar.', botao: 'Entrar' },
   }[etapa];
 
@@ -108,11 +111,11 @@ const Login: React.FC = () => {
           </form>
 
           <div className="mt-8 pt-6 border-t border-white/10 flex flex-col items-center gap-4 text-center">
+            <button type="button" onClick={esqueci} disabled={ocupado} className={linkCls}>
+              {etapa === 'entrar' ? 'Esqueci minha senha' : 'Esqueci a senha antiga'}
+            </button>
             {etapa === 'entrar' && (
-              <>
-                <button type="button" onClick={esqueci} disabled={ocupado} className={linkCls}>Esqueci minha senha</button>
-                <button type="button" onClick={() => irPara('antigo')} disabled={ocupado} className={linkCls}>Entrar com o login antigo do LPG</button>
-              </>
+              <button type="button" onClick={() => irPara('antigo')} disabled={ocupado} className={linkCls}>Entrar com o login antigo do LPG</button>
             )}
             {etapa === 'vincular' && (
               <button type="button" onClick={criar} disabled={ocupado} className={linkCls}>Nunca tive conta no LPG</button>

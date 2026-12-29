@@ -20,8 +20,8 @@
 // dependeríamos das regras do Firestore para ninguém forjar o próprio.
 //
 // Ações:
-//   entrar    já vinculado, ou mesmo e-mail nas duas -> entra
-//             senão -> { status: "precisa_vincular" }
+//   entrar    já vinculado, ou mesmo e-mail nas duas E com aulas ou
+//             turmas -> entra; senão -> { status: "precisa_vincular" }
 //   vincular  prova que é dono da conta antiga (token dela) e liga
 //   criar     professor que nunca usou o LPG
 // ============================================================
@@ -117,12 +117,40 @@ const contaPorEmail = async (auth, email) => {
   }
 };
 
-const vincularConta = async (auth, conta, gestaoUid) => {
+// Existem contas "fantasma" no LPG: o login foi criado, mas o cadastro
+// não terminou (sem perfil, sem aulas). Caso real de 29/12/2026: o
+// e-mail do professor na Gestão batia com uma dessas, e as aulas dele
+// estavam em outra conta. Por isso o e-mail igual não basta.
+const temPerfil = async (db, uid) => (await db.collection("users").doc(uid).get()).exists;
+const temConteudo = async (db, uid) => {
+  const [aulas, turmas] = await Promise.all([
+    db.collection("plans").where("userId", "==", uid).limit(1).get(),
+    db.collection("turmas").where("ownerId", "==", uid).limit(1).get(),
+  ]);
+  return !aulas.empty || !turmas.empty;
+};
+
+// Cada pessoa da Gestão fica ligada a UMA conta: ao mudar de conta, o
+// vínculo antigo é desfeito (a conta antiga não é apagada).
+const vincularConta = async (auth, conta, gestaoUid, anterior) => {
   const atual = conta.customClaims?.gestaoUid;
   if (atual && atual !== gestaoUid) {
     throw new HttpError(409, "Esta conta do LPG já está ligada a outra pessoa. Fale com a coordenação da Freedom.");
   }
+  if (anterior && anterior.uid !== conta.uid) {
+    const { gestaoUid: _, ...resto } = anterior.customClaims || {};
+    await auth.setCustomUserClaims(anterior.uid, resto);
+  }
   await auth.setCustomUserClaims(conta.uid, { ...(conta.customClaims || {}), gestaoUid });
+};
+
+const criarPerfil = async (db, uid, ficha) => {
+  const nome = ficha.nome || "Teacher";
+  await db.collection("users").doc(uid).set({
+    id: uid, name: nome, email: ficha.email,
+    username: await usernameLivre(db, ficha.email.split("@")[0] || nome),
+    photo: null, role: "teacher", createdAt: new Date().toISOString(),
+  });
 };
 
 const entrarNaConta = async (auth, conta) => {
@@ -154,34 +182,44 @@ exports.handler = async (event) => {
     const ficha = await buscarFicha(gestaoUid, body.tokenGestao);
 
     // Vale para as três ações: quem já tem vínculo entra na conta dele.
-    const jaLigada = await contaVinculada(auth, gestaoUid);
-    if (jaLigada) return responder(200, await entrarNaConta(auth, jaLigada));
+    // Vínculo com conta fantasma não conta: a pessoa escolhe de novo.
+    const ligada = await contaVinculada(auth, gestaoUid);
+    if (ligada && await temPerfil(db, ligada.uid)) return responder(200, await entrarNaConta(auth, ligada));
 
     if (body.action === "vincular") {
       const { uid } = await conferirToken(auth, body.tokenLpg, "Não consegui confirmar sua conta antiga do LPG. Tente de novo.");
       const conta = await auth.getUser(uid);
-      await vincularConta(auth, conta, gestaoUid);
+      if (!(await temPerfil(db, uid)) && !(await temConteudo(db, uid))) {
+        throw new HttpError(409, "Essa conta do LPG está vazia, sem aulas nem turmas. Você deve ter outra: tente outro e-mail.");
+      }
+      await vincularConta(auth, conta, gestaoUid, ligada);
       return responder(200, await entrarNaConta(auth, conta));
     }
 
     const mesmoEmail = await contaPorEmail(auth, ficha.email);
-    if (mesmoEmail) {
-      await vincularConta(auth, mesmoEmail, gestaoUid);
-      return responder(200, await entrarNaConta(auth, mesmoEmail));
+
+    if (body.action === "entrar") {
+      if (mesmoEmail && await temPerfil(db, mesmoEmail.uid) && await temConteudo(db, mesmoEmail.uid)) {
+        await vincularConta(auth, mesmoEmail, gestaoUid, ligada);
+        return responder(200, await entrarNaConta(auth, mesmoEmail));
+      }
+      return responder(200, { status: "precisa_vincular", nome: ficha.nome });
     }
 
-    if (body.action === "entrar") return responder(200, { status: "precisa_vincular", nome: ficha.nome });
-
     if (body.action === "criar") {
-      const nome = ficha.nome || "Teacher";
-      const conta = await auth.createUser({ email: ficha.email || undefined, displayName: nome });
+      // O e-mail já tem uma conta vazia no LPG: aproveitamos essa mesma.
+      if (mesmoEmail) {
+        if (!(await temPerfil(db, mesmoEmail.uid))) {
+          await criarPerfil(db, mesmoEmail.uid, ficha);
+          await auth.updateUser(mesmoEmail.uid, { displayName: ficha.nome || "Teacher" });
+        }
+        await vincularConta(auth, mesmoEmail, gestaoUid, ligada);
+        return responder(200, await entrarNaConta(auth, mesmoEmail));
+      }
+      const conta = await auth.createUser({ email: ficha.email || undefined, displayName: ficha.nome || "Teacher" });
       try {
-        await db.collection("users").doc(conta.uid).set({
-          id: conta.uid, name: nome, email: ficha.email,
-          username: await usernameLivre(db, ficha.email.split("@")[0] || nome),
-          photo: null, role: "teacher", createdAt: new Date().toISOString(),
-        });
-        await auth.setCustomUserClaims(conta.uid, { gestaoUid });
+        await criarPerfil(db, conta.uid, ficha);
+        await vincularConta(auth, conta, gestaoUid, ligada);
       } catch (e) {
         // Sem perfil ou sem vínculo a conta ficaria pela metade.
         await db.collection("users").doc(conta.uid).delete().catch(() => {});
