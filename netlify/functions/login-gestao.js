@@ -319,9 +319,16 @@ const corrigirAssinatura = async (db, auth, gestaoUid, conta) => {
 const QUEM_DISPARA_MUTIRAO = "DpLLF1FK2rNAOgberYyLDX16ayk2"; // Matheus Almeida
 const GENERICOS = ["", "Freedom Teacher", "Teacher", "Administrador"];
 
-const assinarAulasAntigas = async (db, gestaoUid) => {
+const assinarAulasAntigas = async (db, auth, gestaoUid) => {
   if (gestaoUid !== QUEM_DISPARA_MUTIRAO) return;
   try {
+    // Contas que nunca tiveram nome (Artur): achadas por uma aula delas.
+    for (const pessoa of Object.keys(NOME_COMPLETO)) {
+      const aula = await db.collection("plans").doc(AULA_DA_CONTA[pessoa] || "-").get();
+      const conta = aula.exists && await auth.getUser(aula.data().userId).catch(() => null);
+      if (conta && conta.customClaims?.gestaoUid === pessoa) await corrigirAssinatura(db, auth, pessoa, conta);
+    }
+
     const semNome = await db.collection("plans").where("authorName", "==", "Freedom Teacher").select("userId").get();
     const porDono = {};
     semNome.docs.forEach((d) => {
@@ -386,7 +393,7 @@ exports.handler = async (event) => {
     // (Conta sem perfil mas COM aulas é real: há professor que nunca pôs o nome.)
     if (ligada && (await temPerfil(db, ligada.uid) || await temConteudo(db, ligada.uid))) {
       await corrigirAssinatura(db, auth, gestaoUid, ligada);
-      await assinarAulasAntigas(db, gestaoUid);
+      await assinarAulasAntigas(db, auth, gestaoUid);
       return responder(200, await entrarNaConta(auth, ligada));
     }
 
@@ -412,7 +419,7 @@ exports.handler = async (event) => {
       if (mesmoNome) {
         await vincularConta(auth, mesmoNome, gestaoUid, ligada);
         await corrigirAssinatura(db, auth, gestaoUid, mesmoNome);
-        await assinarAulasAntigas(db, gestaoUid);
+        await assinarAulasAntigas(db, auth, gestaoUid);
         return responder(200, await entrarNaConta(auth, mesmoNome));
       }
       return responder(200, { status: "precisa_vincular", nome: ficha.nome });
