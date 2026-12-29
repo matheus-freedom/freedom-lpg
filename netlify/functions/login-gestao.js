@@ -34,6 +34,15 @@ const { getFirestore } = require("firebase-admin/firestore");
 const GESTAO_PROJECT_ID = "freedom-gestao";
 const FUNCOES_LIBERADAS = ["dono", "secretaria", "professor"];
 
+// Pessoas com DOIS logins na Gestão (confirmado pelo Matheus em
+// 29/12/2026). O segundo login abre a mesma conta do LPG que o principal.
+// São os códigos internos dos acessos; não dão entrada a nada.
+const LOGIN_PRINCIPAL = {
+  vhmN5dK8MJewOVG5GNqlqZ2UKo72: "LXtVjU5Ne2eJ3CXStDmuIFOR1qe2", // Luísa -> Luisa Caser
+  z8y2FsISv1Yk5rziEWOK5tm5mEp1: "DpLLF1FK2rNAOgberYyLDX16ayk2", // Matheus -> Matheus Almeida
+};
+const principal = (uid) => LOGIN_PRINCIPAL[uid] || uid;
+
 class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
@@ -101,7 +110,7 @@ const contaVinculada = async (auth, gestaoUid) => {
   let pagina;
   do {
     const lista = await auth.listUsers(1000, pagina);
-    const achou = lista.users.find((u) => u.customClaims?.gestaoUid === gestaoUid);
+    const achou = lista.users.find((u) => u.customClaims?.gestaoUid && principal(u.customClaims.gestaoUid) === gestaoUid);
     if (achou) return achou;
     pagina = lista.pageToken;
   } while (pagina);
@@ -178,12 +187,15 @@ const contaPorNome = async (db, auth, gestaoUid, ficha, token) => {
   const equipe = await buscarEquipe(token);
   if (!equipe) return null; // sem a lista não dá para descartar xarás
 
+  // Num segundo login, vale o nome completo do login principal.
+  const meuNome = equipe.find((o) => o.uid === gestaoUid)?.nome || ficha.nome;
+
   const candidatas = [];
   for (const d of (await db.collection("users").get()).docs) {
     const nome = d.data().name || "";
-    const minha = forca(ficha.nome, nome);
+    const minha = forca(meuNome, nome);
     if (!minha) continue;
-    if (equipe.some((o) => o.uid !== gestaoUid && forca(o.nome, nome) >= minha)) continue;
+    if (equipe.some((o) => principal(o.uid) !== gestaoUid && forca(o.nome, nome) >= minha)) continue;
     const [aulas, turmas] = await Promise.all([
       db.collection("plans").where("userId", "==", d.id).count().get(),
       db.collection("turmas").where("ownerId", "==", d.id).count().get(),
@@ -199,7 +211,7 @@ const contaPorNome = async (db, auth, gestaoUid, ficha, token) => {
   for (const c of candidatas) {
     const conta = await auth.getUser(c.uid).catch(() => null);
     const dono = conta?.customClaims?.gestaoUid;
-    if (conta && !conta.disabled && (!dono || dono === gestaoUid)) {
+    if (conta && !conta.disabled && (!dono || principal(dono) === gestaoUid)) {
       console.log(`[login-gestao] ligado pelo nome: ${ficha.nome} -> ${c.nome} (${c.uso} aulas/turmas, ${candidatas.length} conta(s))`);
       // O menu do LPG mostra o displayName; sem ele apareceria "Teacher".
       if (!conta.displayName) await auth.updateUser(c.uid, { displayName: c.nome });
@@ -213,7 +225,7 @@ const contaPorNome = async (db, auth, gestaoUid, ficha, token) => {
 // vínculo antigo é desfeito (a conta antiga não é apagada).
 const vincularConta = async (auth, conta, gestaoUid, anterior) => {
   const atual = conta.customClaims?.gestaoUid;
-  if (atual && atual !== gestaoUid) {
+  if (atual && principal(atual) !== gestaoUid) {
     throw new HttpError(409, "Esta conta do LPG já está ligada a outra pessoa. Fale com a coordenação da Freedom.");
   }
   if (anterior && anterior.uid !== conta.uid) {
@@ -257,8 +269,11 @@ exports.handler = async (event) => {
 
   try {
     const { db, auth, authGestao } = iniciar();
-    const { uid: gestaoUid } = await conferirToken(authGestao, body.tokenGestao, "Sua sessão da Gestão expirou. Entre de novo.");
-    const ficha = await buscarFicha(gestaoUid, body.tokenGestao);
+    const { uid } = await conferirToken(authGestao, body.tokenGestao, "Sua sessão da Gestão expirou. Entre de novo.");
+    // A ficha conferida é a do login usado (ativo? função?); o vínculo é
+    // sempre o do login principal da pessoa.
+    const ficha = await buscarFicha(uid, body.tokenGestao);
+    const gestaoUid = principal(uid);
 
     // Vale para as três ações: quem já tem vínculo entra na conta dele.
     // Vínculo com conta fantasma não conta: a pessoa escolhe de novo.
@@ -266,9 +281,9 @@ exports.handler = async (event) => {
     if (ligada && await temPerfil(db, ligada.uid)) return responder(200, await entrarNaConta(auth, ligada));
 
     if (body.action === "vincular") {
-      const { uid } = await conferirToken(auth, body.tokenLpg, "Não consegui confirmar sua conta antiga do LPG. Tente de novo.");
-      const conta = await auth.getUser(uid);
-      if (!(await temPerfil(db, uid)) && !(await temConteudo(db, uid))) {
+      const { uid: uidLpg } = await conferirToken(auth, body.tokenLpg, "Não consegui confirmar sua conta antiga do LPG. Tente de novo.");
+      const conta = await auth.getUser(uidLpg);
+      if (!(await temPerfil(db, uidLpg)) && !(await temConteudo(db, uidLpg))) {
         throw new HttpError(409, "Essa conta do LPG está vazia, sem aulas nem turmas. Você deve ter outra: tente outro e-mail.");
       }
       await vincularConta(auth, conta, gestaoUid, ligada);
