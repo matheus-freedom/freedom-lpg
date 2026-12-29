@@ -45,6 +45,7 @@ const SOURCE_LABEL: Record<TurmaSlotPlan['source'], string> = {
   quick: 'Criada pelo Quick Lesson para esta turma',
   library: 'Importada da Freedom Library',
   suggestion: 'Escolhida nas sugestões',
+  gestao: 'Link registrado na chamada da Gestão',
 };
 
 const authorFirstName = (authorName?: string) =>

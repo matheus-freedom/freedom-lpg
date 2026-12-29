@@ -90,7 +90,7 @@ const conferirToken = async (auth, token, mensagem) => {
 
 // Lê a ficha em usuarios/{uid} usando o token da PRÓPRIA pessoa: valem
 // as regras do Firestore da Gestão, sem acesso especial.
-const buscarFicha = async (uid, token) => {
+const buscarFicha = async (uid, token, funcoes = FUNCOES_LIBERADAS) => {
   const url = `https://firestore.googleapis.com/v1/projects/${GESTAO_PROJECT_ID}/databases/(default)/documents/usuarios/${encodeURIComponent(uid)}`;
   let res;
   try {
@@ -116,7 +116,7 @@ const buscarFicha = async (uid, token) => {
     ativo: f.ativo?.booleanValue !== false,
   };
   if (!ficha.ativo) throw new HttpError(403, "Seu acesso está suspenso. Fale com a coordenação da Freedom.");
-  if (!FUNCOES_LIBERADAS.includes(ficha.role)) throw new HttpError(403, "Sua função na Gestão não inclui o LPG. Fale com a coordenação da Freedom.");
+  if (!funcoes.includes(ficha.role)) throw new HttpError(403, "Sua função na Gestão não inclui o LPG. Fale com a coordenação da Freedom.");
   return ficha;
 };
 
@@ -197,7 +197,7 @@ const buscarEquipe = async (token) => {
   }
 };
 
-const contaPorNome = async (db, auth, gestaoUid, ficha, token) => {
+const contaPorNome = async (db, auth, gestaoUid, ficha, token, soLer = false) => {
   const equipe = await buscarEquipe(token);
   if (!equipe) return null; // sem a lista não dá para descartar xarás
 
@@ -226,6 +226,7 @@ const contaPorNome = async (db, auth, gestaoUid, ficha, token) => {
     const conta = await auth.getUser(c.uid).catch(() => null);
     const dono = conta?.customClaims?.gestaoUid;
     if (conta && !conta.disabled && (!dono || principal(dono) === gestaoUid)) {
+      if (soLer) return conta;
       console.log(`[login-gestao] ligado pelo nome: ${ficha.nome} -> ${c.nome} (${c.uso} aulas/turmas, ${candidatas.length} conta(s))`);
       // O menu do LPG mostra o displayName; sem ele apareceria "Teacher".
       if (!conta.displayName) await auth.updateUser(c.uid, { displayName: c.nome });
@@ -458,4 +459,9 @@ exports.handler = async (event) => {
     console.error("[login-gestao] erro inesperado:", e);
     return responder(500, { error: "Algo deu errado ao entrar. Tente de novo em instantes." });
   }
+};
+
+// Usado por sincronizar-turmas.js, para achar as contas do mesmo jeito.
+exports.interno = {
+  HttpError, iniciar, conferirToken, buscarFicha, principal, contaPorNome, contaPorEmail, temPerfil, temConteudo, GESTAO_PROJECT_ID,
 };
