@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import FredGuide from '../components/FredGuide';
-import TurmaFormModal from '../components/TurmaFormModal';
 import { Turma, TurmaStatus, User } from '../types';
 import { listAllTurmas, listMyTurmas } from '../services/turmasService';
 import {
@@ -12,6 +11,9 @@ import {
  * Aba "Minhas Turmas": uma pasta por turma.
  * Cada pasta mostra um mini-mapa do caminho (um pontinho por aula) para o
  * professor ver de longe em que ponto cada turma está.
+ *
+ * Turma não se cria aqui: ela nasce na Freedom Gestão e a pasta aparece
+ * sozinha (netlify/functions/sincronizar-turmas.js).
  */
 interface TurmasProps {
   user: User;
@@ -20,13 +22,11 @@ interface TurmasProps {
 type Filter = TurmaStatus | 'todas';
 
 const Turmas: React.FC<TurmasProps> = ({ user }) => {
-  const navigate = useNavigate();
   const isAdmin = user.role === 'admin';
   const [scope, setScope] = useState<'mine' | 'all'>('mine');
   const [turmas, setTurmas] = useState<Turma[] | null>(null);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState<Filter>('ativa');
-  const [creating, setCreating] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -51,7 +51,7 @@ const Turmas: React.FC<TurmasProps> = ({ user }) => {
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-8 animate-fadeIn">
-      <FredGuide message="Cada pasta é uma turma, e dentro dela está o caminho da turma, nível a nível, na sequência gramatical da Freedom. Preencha os quadradinhos com aulas, use o + da estrada para extra classes e marque as aulas que já deu: no fim do ano você vê tudo o que cada turma estudou." />
+      <FredGuide message="Cada pasta é uma turma sua na Freedom Gestão: ela aparece aqui sozinha, e dentro dela está o caminho da turma, nível a nível, na sequência gramatical da Freedom. Preencha os quadradinhos com aulas, use o + da estrada para extra classes e marque as aulas que já deu: no fim do ano você vê tudo o que cada turma estudou." />
 
       {/* ── Cabeçalho ─────────────────────────────────────────── */}
       <div className="flex flex-col lg:flex-row justify-between items-start lg:items-end gap-6 mb-8">
@@ -74,10 +74,6 @@ const Turmas: React.FC<TurmasProps> = ({ user }) => {
               ))}
             </div>
           )}
-          <button type="button" onClick={() => setCreating(true)}
-            className="bg-freedom-orange text-white px-7 py-3 rounded-2xl font-black text-sm uppercase tracking-widest shadow-lg hover:scale-105 transition-all active:scale-95 border-b-4 border-orange-800">
-            + Nova turma
-          </button>
         </div>
       </div>
 
@@ -109,7 +105,7 @@ const Turmas: React.FC<TurmasProps> = ({ user }) => {
           <div className="w-10 h-10 border-4 border-freedom-orange border-t-transparent rounded-full animate-spin" />
         </div>
       ) : !hasAny ? (
-        <EmptyState onCreate={() => setCreating(true)} />
+        <EmptyState />
       ) : visible.length === 0 ? (
         <p className="text-center text-gray-400 font-bold text-sm uppercase tracking-widest py-16">
           Nenhuma turma {filter !== 'todas' ? STATUS_META[filter].label.toLowerCase() : ''} por aqui.
@@ -119,19 +115,8 @@ const Turmas: React.FC<TurmasProps> = ({ user }) => {
           {visible.map(t => (
             <FolderCard key={t.id} turma={t} showOwner={scope === 'all'} />
           ))}
-          <button type="button" onClick={() => setCreating(true)}
-            className="group min-h-[240px] rounded-3xl border-2 border-dashed border-gray-200 hover:border-freedom-orange flex flex-col items-center justify-center text-gray-300 hover:text-freedom-orange transition-colors">
-            <span className="text-4xl font-light">+</span>
-            <span className="text-[10px] font-black uppercase tracking-widest mt-2">Nova turma</span>
-          </button>
         </div>
       )}
-
-      <TurmaFormModal
-        open={creating}
-        onClose={() => setCreating(false)}
-        onSaved={id => { setCreating(false); navigate(`/turmas/${id}`); }}
-      />
     </div>
   );
 };
@@ -201,7 +186,7 @@ const FolderCard: React.FC<{ turma: Turma; showOwner: boolean }> = ({ turma, sho
   );
 };
 
-const EmptyState: React.FC<{ onCreate: () => void }> = ({ onCreate }) => (
+const EmptyState: React.FC = () => (
   <div className="relative bg-[#141414] rounded-[2.5rem] overflow-hidden px-8 py-16 text-center">
     <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_0%,rgba(247,147,30,0.25),transparent_60%)]" />
     <div className="relative">
@@ -209,14 +194,10 @@ const EmptyState: React.FC<{ onCreate: () => void }> = ({ onCreate }) => (
         <div className="absolute -top-3 left-0 h-6 w-12 rounded-t-xl bg-freedom-orange" />
         <div className="h-20 rounded-2xl rounded-tl-none bg-freedom-orange/90 shadow-2xl flex items-center justify-center text-3xl">📁</div>
       </div>
-      <h2 className="text-white text-2xl md:text-3xl font-extrabold tracking-tight">Crie a pasta da sua primeira turma</h2>
+      <h2 className="text-white text-2xl md:text-3xl font-extrabold tracking-tight">Suas turmas aparecem aqui sozinhas</h2>
       <p className="text-white/50 text-sm font-medium max-w-lg mx-auto mt-3">
-        Informe nível, dias e horário. A plataforma monta o caminho do nível na sequência gramatical da escola, e cada quadradinho vira uma aula.
+        Quando a coordenação cadastra uma turma sua na Freedom Gestão, a pasta é criada aqui com o caminho do nível. Falta alguma turma? Avise a coordenação.
       </p>
-      <button type="button" onClick={onCreate}
-        className="mt-8 bg-freedom-orange text-white px-8 py-4 rounded-2xl font-black text-sm uppercase tracking-widest shadow-lg hover:scale-105 transition-transform">
-        + Nova turma
-      </button>
     </div>
   </div>
 );
