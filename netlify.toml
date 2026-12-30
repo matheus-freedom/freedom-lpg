@@ -29,6 +29,20 @@
 [functions.inspirations-weekly]
   schedule = "0 21 * * 0"
 
+# O LPG aparece em freedom.app.br/lpg (o site do FreedomApp repassa o
+# /lpg para cá). Estas regras fazem o /lpg funcionar também aqui.
+[[redirects]]
+  from = "/lpg/.netlify/functions/*"
+  to = "/.netlify/functions/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/lpg/assets/*"
+  to = "/assets/:splat"
+  status = 200
+  force = true
+
 [[redirects]]
   from = "/*"
   to = "/index.html"

@@ -54,7 +54,7 @@ const posicaoDaAula = (plano) => {
 };
 
 // ── Links do LPG escritos na chamada ─────────────────────────
-const LINK = /(?:freedomlpg\.netlify|lpg\.freedom)\.app(?:\.br)?\/?#?\/?(?:lesson|classroom|worksheet)\/([a-z0-9-]{8,60})/gi;
+const LINK = /(?:freedomlpg\.netlify\.app|freedom\.app\.br\/lpg)\/?#?\/?(?:lesson|classroom|worksheet)\/([a-z0-9-]{8,60})/gi;
 // Vem primeiro a aula reconhecida pela própria Gestão (campo `lpg`); o
 // link colado no texto continua valendo para as chamadas antigas.
 const linksDaAula = (a) => [...new Set([

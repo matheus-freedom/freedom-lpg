@@ -7,7 +7,7 @@ import { cleanLessonTitle } from "./lessonTitle";
 // ── URL da Netlify Function ───────────────────────────────────
 const FUNCTION_URL = import.meta.env.DEV
   ? "http://localhost:8888/.netlify/functions/gemini"
-  : "/.netlify/functions/gemini";
+  : "/lpg/.netlify/functions/gemini";
 
 // ── Gerador de ID compatível com todos os browsers ───────────
 const generateId = () =>

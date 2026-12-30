@@ -216,7 +216,7 @@ export const getPlanById = async (id: string): Promise<LessonPlan | null> => {
 // usa login nem o banco: o servidor manda só a parte do aluno.
 export const getAulaDoAluno = async (codigo: string): Promise<LessonPlan | null> => {
   try {
-    const res = await fetch(`/.netlify/functions/aula-aluno?c=${encodeURIComponent(codigo)}`);
+    const res = await fetch(`/lpg/.netlify/functions/aula-aluno?c=${encodeURIComponent(codigo)}`);
     return res.ok ? await res.json() as LessonPlan : null;
   } catch (e) {
     console.error("Erro ao abrir a aula:", e);
