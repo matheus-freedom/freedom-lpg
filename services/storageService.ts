@@ -1,3 +1,4 @@
+import { usarCodigoDaAula } from './acessoIa';
 import { LessonPlan } from "../types";
 import { db, auth, storage } from "./firebase";
 import { 
@@ -215,6 +216,7 @@ export const getPlanById = async (id: string): Promise<LessonPlan | null> => {
 // Aula aberta pelo aluno, pelo link com código que vem do FreedomApp. Não
 // usa login nem o banco: o servidor manda só a parte do aluno.
 export const getAulaDoAluno = async (codigo: string): Promise<LessonPlan | null> => {
+  usarCodigoDaAula(codigo);
   try {
     const res = await fetch(`/lpg/.netlify/functions/aula-aluno?c=${encodeURIComponent(codigo)}`);
     return res.ok ? await res.json() as LessonPlan : null;

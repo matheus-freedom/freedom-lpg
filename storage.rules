@@ -1,0 +1,19 @@
+rules_version = '2';
+
+// Regras dos arquivos do LPG (imagens das aulas). Para publicar: Console do
+// Firebase > Freedom-LPG > Storage > Regras.
+// As imagens aparecem nas aulas por um link próprio, que não passa por aqui.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /plans/{planId}/{arquivo} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null
+        && ('gestaoUid' in request.auth.token
+            || firestore.exists(/databases/(default)/documents/users/$(request.auth.uid)))
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+    // Todo o resto fica fechado; o servidor não passa por estas regras.
+    match /{tudo=**} { allow read, write: if false; }
+  }
+}

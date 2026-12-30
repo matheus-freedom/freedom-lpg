@@ -2,6 +2,7 @@ import { GoogleGenAI, Type } from "@google/genai";
 import { LessonPlan, CEFRLevel, StudentCount, Duration } from "../types";
 import { db } from "./firebase";
 import { doc, getDoc, deleteDoc } from "firebase/firestore";
+import { pedidoDeIa } from "./acessoIa";
 import { cleanLessonTitle } from "./lessonTitle";
 
 // ── URL da Netlify Function ───────────────────────────────────
@@ -16,11 +17,7 @@ const generateId = () =>
 // ── Chama a função Netlify para ações RÁPIDAS ─────────────────
 // (translate, generateAudio)
 const callGeminiDirect = async (action: string, payload: Record<string, any>) => {
-  const response = await fetch(FUNCTION_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action, payload }),
-  });
+  const response = await fetch(FUNCTION_URL, await pedidoDeIa(action, payload));
   if (!response.ok) {
     const err = await response.json().catch(() => ({ error: "Erro desconhecido" }));
     throw new Error(err.error || `HTTP ${response.status}`);
@@ -41,11 +38,7 @@ const callGeminiWithPolling = async (
   timeoutMs = 300_000 // 5 minutos
 ): Promise<any> => {
   // 1. Dispara a background function e recebe o jobId
-  const response = await fetch(FUNCTION_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action, payload }),
-  });
+  const response = await fetch(FUNCTION_URL, await pedidoDeIa(action, payload));
 
   if (!response.ok) {
     const err = await response.json().catch(() => ({ error: "Erro desconhecido" }));
