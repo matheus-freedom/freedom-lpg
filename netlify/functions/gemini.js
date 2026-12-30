@@ -10,7 +10,8 @@
 const { GoogleGenAI, Modality, Type } = require("@google/genai");
 
 const ALLOWED_ORIGINS = [
-  "https://freedomlpg.netlify.app",
+  "https://lpg.freedom.app.br",
+  "https://freedomlpg.netlify.app", // endereço antigo, continua valendo
   "http://localhost:3000",
   "http://localhost:5173",
   "http://localhost:8888",
