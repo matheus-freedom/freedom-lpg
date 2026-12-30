@@ -11,7 +11,7 @@ import {
 } from '../services/turmasService';
 import {
   STATUS_META, STATUS_ORDER, SAME_TOPIC_MIN, formatDateBR, formatTime, formatWeekdaysLong,
-  nextLevel, slotPositions, slotState, studentsLabel, suggestPlans, turmaLevels, turmaProgress,
+  nextLevel, slotPositions, slotState, turmaStudentsLabel, suggestPlans, turmaLevels, turmaProgress,
 } from '../services/turmaHelpers';
 
 /**
@@ -223,7 +223,7 @@ const TurmaDetail: React.FC<TurmaDetailProps> = ({ user }) => {
             <div className="flex flex-wrap gap-x-5 gap-y-1.5 mt-4 text-white/60 text-xs font-bold">
               <span>📅 {formatWeekdaysLong(turma.weekdays)}</span>
               <span>🕘 {formatTime(turma.time)}</span>
-              <span>👥 {studentsLabel(turma.studentCount)}</span>
+              <span>👥 {turmaStudentsLabel(turma)}</span>
               {turma.startDate && <span>🚩 Início {formatDateBR(turma.startDate)}</span>}
               {!canEdit && <span className="text-freedom-orange">Teacher {turma.ownerName}</span>}
             </div>

@@ -209,6 +209,8 @@ export interface Turma {
   weekdays: Weekday[];
   time: string;               // 'HH:MM'
   studentCount: StudentCount;
+  modalidade?: string;        // 'VIP' | 'Dupla' | 'Grupo', vinda da Gestão (sem ela, sai do nº de alunos)
+  alunos?: string[];          // primeiros nomes, vindos da Gestão
   status: TurmaStatus;
   startDate?: string;         // 'AAAA-MM-DD'
   notes?: string;

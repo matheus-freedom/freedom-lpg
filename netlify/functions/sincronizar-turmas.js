@@ -14,8 +14,8 @@
 //   listar   só responde quais aulas do LPG estão no caminho da turmaId
 //   automatica  a que roda sozinha uma vez por dia
 //
-// Da Gestão só saem dados da turma e das aulas. Dos alunos, apenas a
-// quantidade.
+// Da Gestão só saem dados da turma e das aulas. Dos alunos, só o
+// primeiro nome.
 // ============================================================
 const { HttpError, iniciar, conferirToken, buscarFicha, principal, contaPorNome, contaPorEmail, temPerfil, temConteudo, GESTAO_PROJECT_ID } =
   require("./login-gestao").interno;
@@ -63,7 +63,7 @@ const lerGestao = async (token, turmaId) => {
   const [turmas, aulas, matriculas, usuarios] = await Promise.all([
     turmaId ? lerTurma(token, turmaId) : consultar(token, "turmas", CAMPOS_TURMA),
     consultar(token, "aulas", ["turmaId", "data", "sessao", "conteudo", "homework", "observacoes", "lpg", "todosAusentes", "remarcada"], so),
-    consultar(token, "matriculas", ["turmaId", "dataEntrada", "dataSaida"], so),
+    consultar(token, "matriculas", ["turmaId", "alunoNome", "dataEntrada", "dataSaida"], so),
     consultar(token, "usuarios", ["nome", "email", "role", "ativo", "professorId"]),
   ]);
   return { turmas, aulas, matriculas, usuarios };
@@ -128,15 +128,15 @@ const buscarPlanos = async (db, aulas) => {
 
 // ── Pasta que o professor já tinha feito à mão ───────────────
 const assinatura = (dias, hora) => `${[...dias].sort().join()}@${hora}`;
+const quando = (t) => {
+  const hs = horarios(t);
+  return assinatura(new Set(hs.map((h) => h.dia)), hs[0]?.hora);
+};
 const acharPasta = (existentes, turma, dono, turmasDoDono) => {
   const ja = existentes.find((e) => e.gestaoId === turma.id);
   if (ja) return { pasta: ja };
-  const hs = horarios(turma);
-  const minha = assinatura(new Set(hs.map((h) => h.dia)), hs[0]?.hora);
-  const gemeas = turmasDoDono.filter((t) => {
-    const h = horarios(t);
-    return assinatura(new Set(h.map((x) => x.dia)), h[0]?.hora) === minha;
-  });
+  const minha = quando(turma);
+  const gemeas = turmasDoDono.filter((t) => quando(t) === minha);
   const manuais = existentes.filter((e) => !e.gestaoId && e.ownerId === dono.uid && e.status !== "encerrada"
     && assinatura(e.weekdays || [], e.time) === minha);
   // Só liga quando não há dúvida: uma de cada lado.
@@ -184,10 +184,16 @@ exports.handler = async (event) => {
 
     // Em andamento, mais as que já têm pasta (para virar trancada/encerrada).
     const alvo = turmas.filter((t) => String(t.status || "").startsWith("ativa") || existentes.some((e) => e.gestaoId === t.id));
-    const contas = await acharContas(db, auth, usuarios, [...new Set(alvo.map((t) => t.professorId).filter(Boolean))], token);
 
-    // Para ligar às pastas feitas à mão é preciso ver TODAS as turmas do
-    // professor; numa sincronização de uma turma só, essa etapa não roda.
+    // Turma nova avisada sozinha: para saber se o professor já tinha feito a
+    // pasta à mão, é preciso olhar as outras turmas daquele horário.
+    let vizinhas = alvo;
+    if (turmaId && alvo.length && !existentes.some((e) => e.gestaoId === turmaId)) {
+      vizinhas = (await consultar(token, "turmas", CAMPOS_TURMA))
+        .filter((t) => String(t.status || "").startsWith("ativa") && quando(t) === quando(alvo[0]));
+    }
+    const contas = await acharContas(db, auth, usuarios, [...new Set([...alvo, ...vizinhas].map((t) => t.professorId).filter(Boolean))], token);
+
     const relatorio = [];
     const processar = async (t) => {
       const rotulo = horarios(t).map((h) => `${h.dia} ${h.hora}`).join(", ");
@@ -197,14 +203,11 @@ exports.handler = async (event) => {
       if (!dono) { linha.acao = "sem_conta"; return; }
       if (!nivelLpg(nivelBruto(t))) { linha.acao = "sem_nivel"; return; }
 
-      const { pasta, ligou } = turmaId
-        ? { pasta: existentes.find((e) => e.gestaoId === t.id) || null }
-        : acharPasta(existentes, t, dono, alvo.filter((o) => contas.get(o.professorId)?.uid === dono.uid));
-      if (turmaId && !pasta) { linha.acao = "aguarda_geral"; return; }
+      const { pasta, ligou } = acharPasta(existentes, t, dono, vizinhas.filter((o) => contas.get(o.professorId)?.uid === dono.uid));
 
       const leitura = lerChamadas(t, aulas.filter((a) => a.turmaId === t.id), planos, hoje);
-      const nAlunos = matriculas.filter((m) => m.turmaId === t.id && (m.dataEntrada || "") <= hoje && (!m.dataSaida || m.dataSaida > hoje)).length;
-      const montar = (existente) => montarTurma({ turma: t, existente, dono, nAlunos, leitura, agora });
+      const alunos = matriculas.filter((m) => m.turmaId === t.id && (m.dataEntrada || "") <= hoje && (!m.dataSaida || m.dataSaida > hoje)).map((m) => m.alunoNome);
+      const montar = (existente) => montarTurma({ turma: t, existente, dono, alunos, leitura, agora });
 
       let r = montar(pasta);
       if (body.gravar === true && r.mudou) {
@@ -233,6 +236,16 @@ exports.handler = async (event) => {
       });
     };
     for (let i = 0; i < alvo.length; i += 10) await Promise.all(alvo.slice(i, i + 10).map(processar));
+
+    // Turma apagada na Gestão: a pasta vira "Encerrada". Não é excluída,
+    // porque guarda as aulas e as anotações do professor.
+    const apagadas = turmas.length || turmaId
+      ? existentes.filter((e) => e.gestaoId && e.status !== "encerrada" && (!turmaId || e.gestaoId === turmaId) && !turmas.some((t) => t.id === e.gestaoId))
+      : [];
+    for (const e of apagadas) {
+      if (body.gravar === true) await db.collection("turmas").doc(e.id).update({ status: "encerrada", updatedAt: agora });
+      relatorio.push({ id: e.gestaoId, turma: e.name, professor: e.ownerName, nivel: e.level, acao: "atualizada", pasta: e.id });
+    }
 
     const usadas = new Set(relatorio.map((l) => l.pasta).filter(Boolean));
     return responder(200, {

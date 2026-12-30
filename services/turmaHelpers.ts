@@ -66,6 +66,15 @@ export const modalityLabel = (count: StudentCount): string =>
 export const studentsLabel = (count: StudentCount): string =>
   `${modalityLabel(count)} · ${count} ${count === 1 ? 'aluno' : 'alunos'}`;
 
+/** "Dupla · Leandro e Marina"; sem os nomes (pasta feita à mão), "Dupla · 2 alunos". */
+export const turmaStudentsLabel = (t: Pick<Turma, 'studentCount' | 'alunos' | 'modalidade'>): string => {
+  const modalidade = t.modalidade || modalityLabel(t.studentCount);
+  const nomes = t.alunos || [];
+  if (nomes.length === 0) return t.modalidade ? `${modalidade} · sem alunos` : studentsLabel(t.studentCount);
+  const lista = nomes.length === 1 ? nomes[0] : `${nomes.slice(0, -1).join(', ')} e ${nomes[nomes.length - 1]}`;
+  return `${modalidade} · ${lista}`;
+};
+
 // ── Status ───────────────────────────────────────────────────
 export const STATUS_META: Record<TurmaStatus, { label: string; dot: string; pill: string; tab: string }> = {
   ativa:     { label: 'Ativa',     dot: 'bg-green-500', pill: 'bg-green-50 text-green-700 border-green-200', tab: 'bg-freedom-orange' },
