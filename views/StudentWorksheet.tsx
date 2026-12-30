@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { LessonPlan, VocabEntry } from '../types';
-import { getPlanById, updateLessonPlan } from '../services/storageService';
+import { getAulaDoAluno, getPlanById, updateLessonPlan } from '../services/storageService';
 import { translateVocabList } from '../services/geminiService';
 
 // ============================================================
@@ -58,8 +58,8 @@ const renderRichText = (text: string) => {
   ));
 };
 
-const StudentWorksheet: React.FC = () => {
-  const { id } = useParams();
+const StudentWorksheet: React.FC<{ aluno?: boolean }> = ({ aluno = false }) => {
+  const { id, codigo } = useParams();
   const navigate = useNavigate();
   const [plan, setPlan] = useState<LessonPlan | null>(null);
   const [loading, setLoading] = useState(true);
@@ -68,9 +68,9 @@ const StudentWorksheet: React.FC = () => {
 
   useEffect(() => {
     const load = async () => {
-      if (!id) return;
+      if (!id && !codigo) return;
       setLoading(true);
-      const found = await getPlanById(id);
+      const found = aluno ? await getAulaDoAluno(codigo!) : await getPlanById(id!);
       setPlan(found);
       setLoading(false);
 
@@ -98,7 +98,7 @@ const StudentWorksheet: React.FC = () => {
         setVocab(translated);
         setVocabStatus('ready');
         // Cache no Firestore (se falhar, a proxima visita traduz de novo).
-        updateLessonPlan(found.id, { vocabTranslations: translated }).catch(() => {});
+        if (!aluno) updateLessonPlan(found.id, { vocabTranslations: translated }).catch(() => {});
       } else {
         // Sem traducao, ainda mostramos as palavras com linha para
         // o aluno completar em aula - o worksheet continua utilizavel.
@@ -107,7 +107,7 @@ const StudentWorksheet: React.FC = () => {
       }
     };
     load();
-  }, [id]);
+  }, [id, codigo, aluno]);
 
   // Nome do arquivo ao salvar como PDF = titulo do documento.
   useEffect(() => {
@@ -126,8 +126,8 @@ const StudentWorksheet: React.FC = () => {
 
   if (!plan) return (
     <div className="p-8 text-center">
-      <h2 className="text-xl font-bold text-gray-400 uppercase">Plan not found</h2>
-      <button onClick={() => navigate('/history')} className="mt-4 text-freedom-orange font-bold hover:underline">Return to Library</button>
+      <h2 className="text-xl font-bold text-gray-400 uppercase">{aluno ? 'Aula não encontrada. Volte ao FreedomApp e abra de novo.' : 'Plan not found'}</h2>
+      {!aluno && <button onClick={() => navigate('/history')} className="mt-4 text-freedom-orange font-bold hover:underline">Return to Library</button>}
     </div>
   );
 
@@ -153,9 +153,9 @@ const StudentWorksheet: React.FC = () => {
 
       {/* Barra de controle (some na impressao) */}
       <div className="print:hidden max-w-[210mm] mx-auto mb-6 flex flex-wrap items-center gap-4 px-4">
-        <button onClick={() => navigate(`/lesson/${plan.id}`)} className="bg-white border border-gray-300 text-freedom-gray px-5 py-2 rounded-xl font-bold text-sm hover:bg-gray-50 transition-all">
+        {!aluno && <button onClick={() => navigate(`/lesson/${plan.id}`)} className="bg-white border border-gray-300 text-freedom-gray px-5 py-2 rounded-xl font-bold text-sm hover:bg-gray-50 transition-all">
           Back to Lesson
-        </button>
+        </button>}
         <button
           onClick={() => window.print()}
           disabled={vocabStatus === 'translating'}

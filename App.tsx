@@ -88,6 +88,8 @@ const App: React.FC = () => {
       <ScrollToTop />
       {!user ? (
         <Routes>
+          <Route path="/aluno/aula/:codigo" element={<ClassroomView aluno />} />
+          <Route path="/aluno/worksheet/:codigo" element={<StudentWorksheet aluno />} />
           <Route path="/login" element={<Login />} />
           <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
@@ -142,6 +144,8 @@ const App: React.FC = () => {
               <Route path="/lesson/:id" element={<LessonDetail user={user} />} />
               <Route path="/worksheet/:id" element={<StudentWorksheet />} />
               <Route path="/classroom/:id" element={<ClassroomView />} />
+              <Route path="/aluno/aula/:codigo" element={<ClassroomView aluno />} />
+              <Route path="/aluno/worksheet/:codigo" element={<StudentWorksheet aluno />} />
               <Route path="/history" element={<History user={user} />} />
               <Route path="/inspirations" element={<Inspirations user={user} />} />
               <Route path="/inspirations/:view" element={<Inspirations user={user} />} />
