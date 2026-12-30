@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { LessonPlan, QuizQuestion } from '../types';
 import { generateLessonImage, generateAudioFromText, translateWordToPortuguese } from '../services/geminiService';
-import { getPlanById, updateLessonPlan } from '../services/storageService';
+import { getAulaDoAluno, getPlanById, updateLessonPlan } from '../services/storageService';
 
 // --- Funções Auxiliares de Áudio ---
 function createWavBlob(pcmData: Uint8Array, sampleRate: number): Blob {
@@ -72,8 +72,10 @@ const STAGE_FALLBACK_STYLE: React.CSSProperties = {
 const GLASS_CARD = "bg-[#141414]/60 border border-white/15 backdrop-blur-xl shadow-[0_30px_80px_rgba(0,0,0,.45)]";
 const GO_FURTHER_BTN = "inline-flex items-center gap-3 rounded-full font-black text-[11px] uppercase tracking-[0.22em] px-7 py-3.5 transition-all active:translate-y-px";
 
-const ClassroomView: React.FC = () => {
-  const { id } = useParams();
+// `aluno`: aberta pelo link do FreedomApp (sem login e sem alterar a aula).
+const ClassroomView: React.FC<{ aluno?: boolean }> = ({ aluno = false }) => {
+  const { id, codigo } = useParams();
+  const [naoAchou, setNaoAchou] = useState(false);
   const navigate = useNavigate();
   const [plan, setPlan] = useState<LessonPlan | null>(null);
   const [currentSlide, setCurrentSlide] = useState(0);
@@ -103,14 +105,17 @@ const ClassroomView: React.FC = () => {
 
   useEffect(() => {
     const loadPlan = async () => {
-      if (!id) return;
+      if (!id && !codigo) return;
       try {
-        const found = await getPlanById(id);
+        const found = aluno ? await getAulaDoAluno(codigo!) : await getPlanById(id!);
         if (found) {
           setPlan(found);
-          if (found.isQuickLesson) setFontSize(28);
+          // No celular do aluno, 28px deixaria poucas palavras por linha.
+          if (window.innerWidth < 1024) setFontSize(18);
+          else if (found.isQuickLesson) setFontSize(28);
           if (found.illustrationImage) setDynamicImage(found.illustrationImage);
         } else {
+          setNaoAchou(true);
           console.error("Plano não encontrado no Firebase");
         }
       } catch (error) {
@@ -118,7 +123,7 @@ const ClassroomView: React.FC = () => {
       }
     };
     loadPlan();
-  }, [id]);
+  }, [id, codigo, aluno]);
 
   useEffect(() => {
     if (audioRef.current) {
@@ -236,6 +241,12 @@ const ClassroomView: React.FC = () => {
       }
     };
   }, [currentSlide]);
+
+  if (naoAchou && aluno) return (
+    <div className="flex items-center justify-center min-h-screen bg-black text-white p-8 text-center">
+      <p className="font-bold">Não encontrei esta aula. Volte ao FreedomApp e abra de novo.</p>
+    </div>
+  );
 
   if (!plan) return (
     <div className="flex items-center justify-center min-h-screen bg-black text-white">
@@ -381,9 +392,9 @@ const ClassroomView: React.FC = () => {
             </div>
           )}
 
-          <div className="flex flex-1 gap-10 overflow-hidden min-h-0">
-            <div className="flex-1 max-w-[38%] flex flex-col gap-3.5">
-              <div className="w-full flex-1 min-h-0 rounded-[28px] overflow-hidden shadow-[0_30px_80px_rgba(0,0,0,.55)] outline outline-2 outline-white/15 bg-white/5 relative">
+          <div className="flex flex-col lg:flex-row flex-1 gap-5 lg:gap-10 overflow-y-auto lg:overflow-hidden min-h-0">
+            <div className="shrink-0 lg:shrink lg:flex-1 lg:max-w-[38%] flex flex-col gap-3.5">
+              <div className="w-full h-44 lg:h-auto shrink-0 lg:shrink lg:flex-1 min-h-0 rounded-[28px] overflow-hidden shadow-[0_30px_80px_rgba(0,0,0,.55)] outline outline-2 outline-white/15 bg-white/5 relative">
                 {dynamicImage ? (
                   <img src={dynamicImage} alt="Context" className="w-full h-full object-cover animate-fadeIn" />
                 ) : (
@@ -398,6 +409,7 @@ const ClassroomView: React.FC = () => {
                     <p className="text-white/50 font-bold text-xs uppercase tracking-widest mb-4">
                       {isGeneratingImage ? "Fred is painting..." : "No image found"}
                     </p>
+                    {!aluno && (
                     <button
                       onClick={handleManualImageGeneration}
                       disabled={isGeneratingImage}
@@ -405,6 +417,7 @@ const ClassroomView: React.FC = () => {
                     >
                       {isGeneratingImage ? "Working..." : "✨ Generate Illustration"}
                     </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -462,13 +475,13 @@ const ClassroomView: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex-[1.8] flex flex-col overflow-hidden min-w-0">
+            <div className="shrink-0 lg:shrink lg:flex-[1.8] flex flex-col lg:overflow-hidden min-w-0">
               <div className="mb-5">
                 <div className="text-[11px] font-extrabold tracking-[0.28em] uppercase text-freedom-orange mb-1.5">Reading · {plan.level}</div>
                 <h2 className="text-2xl lg:text-4xl font-extrabold text-white tracking-tight uppercase leading-[1.08]" style={{ textWrap: 'balance' } as React.CSSProperties}>{slide.title}</h2>
               </div>
 
-              <div className="flex-1 overflow-y-auto pr-4 custom-scrollbar">
+              <div className="flex-1 lg:overflow-y-auto lg:pr-4 custom-scrollbar">
                 <div
                   className="text-white leading-relaxed font-medium"
                   style={{ fontSize: `${fontSize}px` }}
@@ -608,6 +621,9 @@ const ClassroomView: React.FC = () => {
     );
   };
 
+  // A aba do aluno foi aberta pelo FreedomApp: fechar volta para lá.
+  const fechar = () => { if (aluno) window.close(); else navigate('/'); };
+
   const stopAudio = () => {
     setShowBackground(false);
     setIsAudioReady(false);
@@ -641,7 +657,7 @@ const ClassroomView: React.FC = () => {
       `}</style>
 
       <div className="flex justify-between items-center py-1.5 px-6 bg-[#0a0a0a] border-b border-white/5 z-30">
-        <div className="flex items-center space-x-3 cursor-pointer" onClick={() => navigate('/')}>
+        <div className="flex items-center space-x-3 cursor-pointer" onClick={fechar}>
           <div className="w-8 h-8 bg-freedom-orange rounded-lg flex items-center justify-center shadow-[0_6px_16px_rgba(247,147,30,.35)]">
             <span className="text-white font-black text-xl italic leading-none">F</span>
           </div>
@@ -649,7 +665,7 @@ const ClassroomView: React.FC = () => {
             FREEDOM<span className="text-freedom-orange">ACADEMY</span>
           </h2>
         </div>
-        <button onClick={() => navigate('/')} className="text-white/40 font-black border border-white/10 px-4 py-1.5 rounded-lg hover:bg-white hover:text-black transition-all uppercase text-[8px] tracking-widest">
+        <button onClick={fechar} className="text-white/40 font-black border border-white/10 px-4 py-1.5 rounded-lg hover:bg-white hover:text-black transition-all uppercase text-[8px] tracking-widest">
           Close Presentation
         </button>
       </div>
@@ -692,13 +708,13 @@ const ClassroomView: React.FC = () => {
             <span className="text-white font-black text-xl tabular-nums leading-none">{currentSlide + 1}</span>
             <span className="text-white/20 font-black text-xl leading-none">/</span>
             <span className="text-white/20 font-black text-xl tabular-nums leading-none">{slides.length}</span>
-            <div className="flex space-x-1.5 px-2">
+            <div className="hidden md:flex space-x-1.5 px-2">
               {slides.map((_, i) => (
                 <div key={i} className={`h-1.5 rounded-full transition-all duration-500 ${i === currentSlide ? 'w-8 bg-freedom-orange shadow-[0_0_10px_rgba(247,147,30,0.5)]' : i < currentSlide ? 'w-1.5 bg-freedom-orange/45' : 'w-1.5 bg-white/10'}`} />
               ))}
             </div>
           </div>
-          <span className="text-freedom-orange/40 font-black tracking-widest text-[8px] uppercase">Live Presentation</span>
+          <span className="hidden md:inline text-freedom-orange/40 font-black tracking-widest text-[8px] uppercase">Live Presentation</span>
         </div>
         <div className="flex space-x-4">
           <button onClick={prev} disabled={currentSlide === 0} className="w-12 h-10 rounded-xl bg-white/5 text-white flex items-center justify-center disabled:opacity-0 hover:bg-white/10 transition-all active:scale-95">

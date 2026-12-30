@@ -212,6 +212,18 @@ export const getPlanById = async (id: string): Promise<LessonPlan | null> => {
   }
 };
 
+// Aula aberta pelo aluno, pelo link com código que vem do FreedomApp. Não
+// usa login nem o banco: o servidor manda só a parte do aluno.
+export const getAulaDoAluno = async (codigo: string): Promise<LessonPlan | null> => {
+  try {
+    const res = await fetch(`/.netlify/functions/aula-aluno?c=${encodeURIComponent(codigo)}`);
+    return res.ok ? await res.json() as LessonPlan : null;
+  } catch (e) {
+    console.error("Erro ao abrir a aula:", e);
+    return null;
+  }
+};
+
 export const updateLessonPlan = async (id: string, updates: Partial<LessonPlan>): Promise<boolean> => {
   try {
     const docRef = doc(db, PLANS_COLLECTION, id);

@@ -47,6 +47,11 @@ const posicao = (nivel, tema) => {
   const { exato, livre } = INDICE[nivel];
   return exato.get(t) ?? livre.get(chave(t)) ?? -1;
 };
+const posicaoDaAula = (plano) => {
+  if (!NIVEIS.includes(plano.level)) return null;
+  const indice = posicao(plano.level, plano.grammarTopic);
+  return indice < 0 ? null : { nivel: plano.level, indice };
+};
 
 // ── Links do LPG escritos na chamada ─────────────────────────
 const LINK = /freedomlpg\.netlify\.app\/?#?\/?(?:lesson|classroom|worksheet)\/([a-z0-9-]{8,60})/gi;
@@ -265,4 +270,4 @@ const aulasDaPasta = (pasta) => (pasta.slots || []).filter((s) => s.plan).map((s
 const estavel = (v) => Array.isArray(v) ? `[${v.map(estavel).join()}]`
   : v && typeof v === "object" ? `{${Object.keys(v).sort().map((k) => `${k}:${estavel(v[k])}`).join()}}` : JSON.stringify(v);
 
-module.exports = { nivelBruto, nivelLpg, horarios, dadosDaTurma, linksDaAula, lerChamadas, montarTurma, aulasDaPasta, posicao, semLinks };
+module.exports = { posicaoDaAula, nivelBruto, nivelLpg, horarios, dadosDaTurma, linksDaAula, lerChamadas, montarTurma, aulasDaPasta, posicao, semLinks };
