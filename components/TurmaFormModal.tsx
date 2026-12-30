@@ -1,12 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import Modal from './Modal';
 import { CEFRLevel, StudentCount, Turma, TurmaStatus, Weekday } from '../types';
-import { GRAMMAR_CURRICULUM } from '../data/grammarCurriculum';
 import { WEEKDAYS, STATUS_META, STATUS_ORDER, buildTurmaName, modalityLabel } from '../services/turmaHelpers';
-import { createTurma, updateTurmaInfo } from '../services/turmasService';
+import { updateTurmaInfo } from '../services/turmasService';
 
 /**
- * Formulário de criar / editar turma.
+ * Formulário de editar turma. (Turma nova nasce na Freedom Gestão.)
  *
  * O nome nasce automático ("Seg/Qua - 21h") e acompanha os dias e o
  * horário enquanto o professor não digitar outro. Se ele digitar, o nome
@@ -15,8 +14,7 @@ import { createTurma, updateTurmaInfo } from '../services/turmasService';
 interface TurmaFormModalProps {
   open: boolean;
   onClose: () => void;
-  /** Sem `turma` = criar. Com `turma` = editar. */
-  turma?: Turma | null;
+  turma: Turma;
   onSaved: (turmaId: string) => void;
 }
 
@@ -38,8 +36,6 @@ const FieldLabel: React.FC<{ children: React.ReactNode; hint?: string; missing?:
 );
 
 const TurmaFormModal: React.FC<TurmaFormModalProps> = ({ open, onClose, turma, onSaved }) => {
-  const editing = !!turma;
-
   const [level, setLevel] = useState<CEFRLevel | null>(null);
   const [weekdays, setWeekdays] = useState<Weekday[]>([]);
   const [time, setTime] = useState('');
@@ -48,25 +44,23 @@ const TurmaFormModal: React.FC<TurmaFormModalProps> = ({ open, onClose, turma, o
   const [autoName, setAutoName] = useState(true);
   const [customName, setCustomName] = useState('');
   const [startDate, setStartDate] = useState('');
-  const [startAt, setStartAt] = useState(0);
   const [notes, setNotes] = useState('');
   const [tried, setTried] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  // Sempre que a janela abre, carrega os dados da turma (edição) ou limpa (criação).
+  // Sempre que a janela abre, carrega os dados da turma.
   useEffect(() => {
     if (!open) return;
-    setLevel(turma?.level ?? null);
-    setWeekdays(turma?.weekdays ?? []);
-    setTime(turma?.time ?? '');
-    setStudentCount(turma?.studentCount ?? null);
-    setStatus(turma?.status ?? 'ativa');
-    setAutoName(turma?.autoName ?? true);
-    setCustomName(turma && !turma.autoName ? turma.name : '');
-    setStartDate(turma?.startDate ?? '');
-    setStartAt(0);
-    setNotes(turma?.notes ?? '');
+    setLevel(turma.level ?? null);
+    setWeekdays(turma.weekdays ?? []);
+    setTime(turma.time ?? '');
+    setStudentCount(turma.studentCount ?? null);
+    setStatus(turma.status ?? 'ativa');
+    setAutoName(turma.autoName ?? true);
+    setCustomName(!turma.autoName ? turma.name : '');
+    setStartDate(turma.startDate ?? '');
+    setNotes(turma.notes ?? '');
     setTried(false);
     setSaving(false);
     setError('');
@@ -77,12 +71,6 @@ const TurmaFormModal: React.FC<TurmaFormModalProps> = ({ open, onClose, turma, o
 
   const toggleDay = (d: Weekday) =>
     setWeekdays(prev => (prev.includes(d) ? prev.filter(x => x !== d) : [...prev, d]));
-
-  const handleLevel = (l: CEFRLevel) => {
-    if (editing) return;
-    setLevel(l);
-    setStartAt(0); // a lista de temas muda com o nível
-  };
 
   const missing = {
     level: !level,
@@ -109,13 +97,8 @@ const TurmaFormModal: React.FC<TurmaFormModalProps> = ({ open, onClose, turma, o
         startDate: startDate || undefined,
         notes,
       };
-      if (editing && turma) {
-        await updateTurmaInfo(turma.id, input);
-        onSaved(turma.id);
-      } else {
-        const created = await createTurma({ ...input, level: level! }, startAt);
-        onSaved(created.id);
-      }
+      await updateTurmaInfo(turma.id, input);
+      onSaved(turma.id);
     } catch (e) {
       console.error(e);
       setError(e instanceof Error ? e.message : 'Não foi possível salvar. Verifique sua conexão.');
@@ -123,16 +106,14 @@ const TurmaFormModal: React.FC<TurmaFormModalProps> = ({ open, onClose, turma, o
     }
   };
 
-  const topics = level ? GRAMMAR_CURRICULUM[level] : [];
-
   return (
-    <Modal open={open} onClose={saving ? () => {} : onClose} maxWidth="max-w-2xl" label={editing ? 'Editar turma' : 'Nova turma'}>
+    <Modal open={open} onClose={saving ? () => {} : onClose} maxWidth="max-w-2xl" label="Editar turma">
       {/* Cabeçalho com a "etiqueta da pasta" ao vivo */}
       <div className="bg-[#141414] text-white px-7 pt-8 pb-7 relative overflow-hidden rounded-t-[2rem]">
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_15%_0%,rgba(247,147,30,0.28),transparent_60%)]" />
         <div className="relative">
           <p className="text-freedom-orange text-[10px] font-black uppercase tracking-[0.3em] mb-3">
-            {editing ? 'Editar turma' : 'Nova turma'}
+            Editar turma
           </p>
           <div className="flex items-end gap-3 flex-wrap">
             <h2 className="text-3xl md:text-4xl font-extrabold tracking-tight leading-none">{displayName}</h2>
@@ -140,20 +121,19 @@ const TurmaFormModal: React.FC<TurmaFormModalProps> = ({ open, onClose, turma, o
           </div>
           <p className="text-white/50 text-[11px] font-bold mt-3">
             {studentCount ? `${modalityLabel(studentCount)} · ${studentCount} ${studentCount === 1 ? 'aluno' : 'alunos'}` : 'Escolha o número de alunos'}
-            {level && !editing && <> · caminho de {topics.length} aulas</>}
           </p>
         </div>
       </div>
 
       <div className="p-7 space-y-6">
-        {editing && turma?.gestaoId && (
+        {turma.gestaoId && (
           <p className="bg-orange-50 border border-orange-200 text-orange-800 text-xs font-bold rounded-2xl px-4 py-3 leading-relaxed">
             Esta turma vem da Freedom Gestão. Dias, horário, alunos e status são atualizados por lá; se você mudar aqui, eles voltam na próxima sincronização. O nome e as anotações são seus.
           </p>
         )}
         {/* Nível */}
         <div>
-          <FieldLabel missing={tried && missing.level} hint={editing ? 'O nível não muda por aqui. Para seguir para o próximo, use o botão "Iniciar" depois da linha de chegada no caminho da turma; o caminho deste nível continua guardado na mesma pasta.' : undefined}>
+          <FieldLabel missing={tried && missing.level} hint={'O nível não muda por aqui. Para seguir para o próximo, use o botão "Iniciar" depois da linha de chegada no caminho da turma; o caminho deste nível continua guardado na mesma pasta.'}>
             Nível CEFR
           </FieldLabel>
           <div className="grid grid-cols-5 gap-1.5">
@@ -161,14 +141,11 @@ const TurmaFormModal: React.FC<TurmaFormModalProps> = ({ open, onClose, turma, o
               <button
                 key={l.id}
                 type="button"
-                onClick={() => handleLevel(l.id)}
-                disabled={editing && level !== l.id}
+                disabled={level !== l.id}
                 className={`py-2.5 rounded-xl transition-all ${
                   level === l.id
                     ? 'bg-freedom-orange text-white shadow-lg shadow-orange-200'
-                    : editing
-                      ? 'bg-gray-50 text-gray-300 cursor-not-allowed'
-                      : 'bg-gray-100 text-gray-400 hover:bg-gray-200'
+                    : 'bg-gray-50 text-gray-300 cursor-not-allowed'
                 }`}
               >
                 <span className="block font-black text-sm leading-none">{l.id}</span>
@@ -292,31 +269,6 @@ const TurmaFormModal: React.FC<TurmaFormModalProps> = ({ open, onClose, turma, o
           </div>
         </div>
 
-        {/* Ponto de partida — só na criação */}
-        {!editing && level && (
-          <div className="bg-orange-50/60 border border-orange-100 rounded-2xl p-4">
-            <FieldLabel hint="Se a turma já está no meio do nível, escolha o tema em que ela está. Os temas anteriores entram como já dados (fora do LPG), e o caminho mostra onde a turma realmente está.">
-              Em que aula a turma está?
-            </FieldLabel>
-            <select
-              value={startAt}
-              onChange={e => setStartAt(parseInt(e.target.value, 10))}
-              className="w-full p-3 border-2 border-gray-200 bg-white rounded-xl focus:border-freedom-orange outline-none font-bold text-sm text-freedom-gray"
-            >
-              {topics.map((t, i) => (
-                <option key={t} value={i}>
-                  {i === 0 ? `1. ${t} — começando o ${level} agora` : `${i + 1}. ${t}`}
-                </option>
-              ))}
-            </select>
-            {startAt > 0 && (
-              <p className="text-[11px] font-bold text-freedom-orange mt-2">
-                {startAt} {startAt === 1 ? 'aula fica marcada' : 'aulas ficam marcadas'} como já {startAt === 1 ? 'dada' : 'dadas'}.
-              </p>
-            )}
-          </div>
-        )}
-
         {/* Observações */}
         <div>
           <FieldLabel>Observações <span className="text-gray-300 normal-case tracking-normal font-bold">(opcional)</span></FieldLabel>
@@ -338,7 +290,7 @@ const TurmaFormModal: React.FC<TurmaFormModalProps> = ({ open, onClose, turma, o
           disabled={saving}
           className="w-full bg-freedom-orange text-white py-4 rounded-xl font-black text-sm uppercase tracking-widest shadow-lg hover:bg-orange-500 transition-all active:scale-[0.98] disabled:opacity-60 border-b-4 border-orange-800"
         >
-          {saving ? 'Salvando…' : editing ? 'Salvar alterações' : '📁 Criar pasta da turma'}
+          {saving ? 'Salvando…' : 'Salvar alterações'}
         </button>
         {tried && !valid && (
           <p className="text-center text-[11px] font-bold text-red-400 -mt-3">Preencha os campos marcados acima.</p>

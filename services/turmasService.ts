@@ -1,6 +1,6 @@
-import { db, auth } from './firebase';
+import { db } from './firebase';
 import {
-  collection, doc, getDoc, getDocs, query, where, setDoc, updateDoc,
+  collection, doc, getDoc, getDocs, query, where, updateDoc,
   deleteDoc, runTransaction, deleteField,
 } from 'firebase/firestore';
 import { CEFRLevel, LessonPlan, StudentCount, Turma, TurmaSlot, TurmaSlotPlan, TurmaStatus, Weekday } from '../types';
@@ -31,16 +31,6 @@ const clean = <T,>(obj: T): T => JSON.parse(JSON.stringify(obj));
 // do caminho com vários níveis ganham `levels` e `slot.level` na leitura.
 const fromSnap = (id: string, data: any): Turma => normalizeTurma({ ...data, id, slots: data.slots || [] } as Turma);
 
-const getOwnerName = async (uid: string): Promise<string> => {
-  try {
-    const snap = await getDoc(doc(db, 'users', uid));
-    const name = snap.exists() ? (snap.data().name || '').trim() : '';
-    return name || auth.currentUser?.displayName || 'Teacher';
-  } catch {
-    return auth.currentUser?.displayName || 'Teacher';
-  }
-};
-
 // ── Leitura ──────────────────────────────────────────────────
 
 export const listMyTurmas = async (uid: string): Promise<Turma[]> => {
@@ -59,7 +49,7 @@ export const getTurma = async (id: string): Promise<Turma | null> => {
   return snap.exists() ? fromSnap(snap.id, snap.data()) : null;
 };
 
-// ── Criar / editar / excluir ──────────────────────────────────
+// ── Editar / excluir ──────────────────────────────────
 
 export interface TurmaInput {
   name: string;
@@ -72,35 +62,6 @@ export interface TurmaInput {
   startDate?: string;
   notes?: string;
 }
-
-/**
- * Cria a pasta da turma com o caminho do nível.
- * `startAt` = índice do tema em que a turma está hoje (0 = começando agora).
- */
-export const createTurma = async (input: TurmaInput, startAt = 0): Promise<Turma> => {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Usuário não autenticado');
-
-  const now = Date.now();
-  const weekdays = sortWeekdays(input.weekdays);
-  const turma: Turma = {
-    ...input,
-    id: newId('t'),
-    ownerId: user.uid,
-    ownerName: await getOwnerName(user.uid),
-    weekdays,
-    name: input.autoName ? buildTurmaName(weekdays, input.time) : input.name.trim(),
-    notes: input.notes?.trim() || undefined,
-    startDate: input.startDate || undefined,
-    levels: [input.level],
-    slots: buildPathForLevel(input.level, startAt),
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  await setDoc(doc(db, TURMAS, turma.id), clean(turma));
-  return turma;
-};
 
 /** Edita os dados da turma (não o caminho). O nível não muda por aqui. */
 export const updateTurmaInfo = async (id: string, input: Omit<TurmaInput, 'level'>): Promise<void> => {
