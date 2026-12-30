@@ -139,7 +139,7 @@ const App: React.FC = () => {
               <Route path="/" element={<Home user={user} />} />
               <Route path="/generate" element={<LessonGenerator />} />
               <Route path="/quick-generate" element={<QuickLessonGenerator />} />
-              <Route path="/lesson/:id" element={<LessonDetail />} />
+              <Route path="/lesson/:id" element={<LessonDetail user={user} />} />
               <Route path="/worksheet/:id" element={<StudentWorksheet />} />
               <Route path="/classroom/:id" element={<ClassroomView />} />
               <Route path="/history" element={<History user={user} />} />

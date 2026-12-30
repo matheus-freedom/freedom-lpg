@@ -1,11 +1,11 @@
 
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
-import { LessonPlan, FromTurmaState } from '../types';
+import { LessonPlan, FromTurmaState, User } from '../types';
 import FredGuide from '../components/FredGuide';
-import { getPlanById, updateLessonPlan } from '../services/storageService';
+import { getPlanById, isPlanOwnedBy, updateLessonPlan } from '../services/storageService';
 
-const LessonDetail: React.FC = () => {
+const LessonDetail: React.FC<{ user: User }> = ({ user }) => {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -39,6 +39,10 @@ const LessonDetail: React.FC = () => {
       <button onClick={() => navigate('/history')} className="mt-4 text-freedom-orange font-bold hover:underline">Return to Library</button>
     </div>
   );
+
+  // Aula de outro professor: dá para usar, não para alterar. A regra do
+  // banco (firestore.rules) garante; aqui só escondemos o botão.
+  const podeEditar = user.role === 'admin' || isPlanOwnedBy(plan, user.id);
 
   const handleSave = async () => {
     if (!id) return;
@@ -94,9 +98,11 @@ const LessonDetail: React.FC = () => {
         )}
         
         <div className="flex flex-wrap gap-4 mb-8">
-          <button onClick={() => setEditing(!editing)} className="bg-freedom-gray text-white px-6 py-2 rounded-lg font-bold hover:bg-black transition-all">
-            {editing ? 'Stop Editing' : 'Edit Content'}
-          </button>
+          {podeEditar && (
+            <button onClick={() => setEditing(!editing)} className="bg-freedom-gray text-white px-6 py-2 rounded-lg font-bold hover:bg-black transition-all">
+              {editing ? 'Stop Editing' : 'Edit Content'}
+            </button>
+          )}
           <button onClick={handlePrint} className="bg-white border-2 border-freedom-orange text-freedom-orange px-6 py-2 rounded-lg font-bold hover:bg-orange-50 transition-all">
             Download PDF
           </button>
