@@ -148,7 +148,7 @@ const TurmaFormModal: React.FC<TurmaFormModalProps> = ({ open, onClose, turma, o
       <div className="p-7 space-y-6">
         {editing && turma?.gestaoId && (
           <p className="bg-orange-50 border border-orange-200 text-orange-800 text-xs font-bold rounded-2xl px-4 py-3 leading-relaxed">
-            Esta turma vem da Freedom Gestão. Dias, horário, número de alunos e status são atualizados por lá; se você mudar aqui, eles voltam na próxima sincronização. O nome e as anotações são seus.
+            Esta turma vem da Freedom Gestão. Dias, horário, alunos e status são atualizados por lá; se você mudar aqui, eles voltam na próxima sincronização. O nome e as anotações são seus.
           </p>
         )}
         {/* Nível */}

@@ -5,7 +5,7 @@ import TurmaFormModal from '../components/TurmaFormModal';
 import { Turma, TurmaStatus, User } from '../types';
 import { listAllTurmas, listMyTurmas } from '../services/turmasService';
 import {
-  STATUS_META, STATUS_ORDER, formatWeekdaysLong, formatTime, slotLevel, slotState, studentsLabel, turmaLevels, turmaProgress,
+  STATUS_META, STATUS_ORDER, formatWeekdaysLong, formatTime, slotLevel, slotState, turmaStudentsLabel, turmaLevels, turmaProgress,
 } from '../services/turmaHelpers';
 
 /**
@@ -164,7 +164,7 @@ const FolderCard: React.FC<{ turma: Turma; showOwner: boolean }> = ({ turma, sho
 
         <h3 className="text-2xl font-extrabold tracking-tight text-freedom-gray leading-tight group-hover:text-freedom-orange transition-colors">{turma.name}</h3>
         <p className="text-gray-400 text-[11px] font-bold mt-1">
-          {formatWeekdaysLong(turma.weekdays)} · {formatTime(turma.time)} · {studentsLabel(turma.studentCount)}
+          {formatWeekdaysLong(turma.weekdays)} · {formatTime(turma.time)} · {turmaStudentsLabel(turma)}
         </p>
         {showOwner && <p className="text-freedom-orange text-[10px] font-black uppercase tracking-widest mt-1">Teacher {turma.ownerName?.split(' ')[0]}</p>}
 

@@ -2,7 +2,7 @@
 // Turma da Gestão -> pasta em "Minhas Turmas". Só cálculo, sem banco.
 //
 // Quem é dono de quê:
-//   - Gestão: dias, horário, nível, professor, nº de alunos e o que foi
+//   - Gestão: dias, horário, nível, professor, alunos e o que foi
 //     DADO (a chamada). A cada sincronização isso é refeito.
 //   - Professor no LPG: aulas escolhidas, anotações, aulas extras, nome
 //     da pasta. Nunca é apagado nem trocado daqui.
@@ -15,6 +15,7 @@ const NIVEIS = ["A1", "A2", "B1", "B2", "C1"];
 const DIAS = { Seg: "seg", Ter: "ter", Qua: "qua", Qui: "qui", Sex: "sex", "Sáb": "sab", Sab: "sab", Dom: "dom" };
 const ORDEM = ["seg", "ter", "qua", "qui", "sex", "sab", "dom"];
 const CURTO = { seg: "Seg", ter: "Ter", qua: "Qua", qui: "Qui", sex: "Sex", sab: "Sáb", dom: "Dom" };
+const MODALIDADE = { individual: "VIP", dupla: "Dupla", grupo: "Grupo" };
 const MAX_ALUNOS = { individual: 1, dupla: 2, grupo: 5 };
 
 const limpar = (o) => JSON.parse(JSON.stringify(o));
@@ -77,7 +78,18 @@ const horarios = (t) => {
 };
 const horaCurta = (h) => { const [a, m] = (h || "").split(":"); return a ? `${parseInt(a, 10)}h${m && m !== "00" ? m : ""}` : ""; };
 
-const dadosDaTurma = (t, nAlunos) => {
+// Só o primeiro nome; com dois iguais na turma, entra a inicial do último.
+const nomesCurtos = (nomes) => {
+  const partes = nomes.map((n) => (n || "").trim().split(/\s+/).filter(Boolean)).filter((p) => p.length);
+  const primeiro = (p) => p[0][0].toUpperCase() + p[0].slice(1).toLowerCase();
+  const igual = (a, b) => primeiro(a).localeCompare(primeiro(b), "pt", { sensitivity: "base" }) === 0;
+  return partes.map((p) => (partes.filter((q) => igual(p, q)).length > 1 && p.length > 1
+    ? `${primeiro(p)} ${p[p.length - 1][0].toUpperCase()}.` : primeiro(p)))
+    .sort((a, b) => a.localeCompare(b, "pt"));
+};
+
+const dadosDaTurma = (t, alunos) => {
+  const nAlunos = alunos.length;
   const hs = horarios(t);
   const weekdays = [...new Set(hs.map((h) => h.dia))];
   const horas = [...new Set(hs.map((h) => h.hora))];
@@ -88,7 +100,7 @@ const dadosDaTurma = (t, nAlunos) => {
     ? [weekdays.map((d) => CURTO[d]).join("/"), horaCurta(time)].filter(Boolean).join(" - ") || "Nova turma"
     : hs.map((h) => `${CURTO[h.dia]} ${horaCurta(h.hora)}`).join(" / ");
   return {
-    weekdays, time, nome, autoName: mesmaHora,
+    weekdays, time, nome, autoName: mesmaHora, alunos: nomesCurtos(alunos), modalidade: MODALIDADE[t.modalidade],
     studentCount: Math.min(5, Math.max(1, nAlunos || MAX_ALUNOS[t.modalidade] || 1)),
     status: String(t.status || "").startsWith("ativa") ? "ativa" : t.status === "encerrada" ? "encerrada" : "trancada",
     startDate: t.dataInicio || undefined,
@@ -220,8 +232,8 @@ const montarCaminho = ({ turma, existente, leitura, agora }) => {
   return { level, levels, slots, nivelDaGestao: bruto };
 };
 
-const montarTurma = ({ turma, existente, dono, nAlunos, leitura, agora }) => {
-  const { nome, autoName, startDate, ...info } = dadosDaTurma(turma, nAlunos);
+const montarTurma = ({ turma, existente, dono, alunos, leitura, agora }) => {
+  const { nome, autoName, startDate, ...info } = dadosDaTurma(turma, alunos);
   const caminho = montarCaminho({ turma, existente, leitura, agora });
   const bruto = nivelBruto(turma);
   const base = existente ? limpar(existente) : {
