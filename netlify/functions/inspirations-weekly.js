@@ -17,6 +17,8 @@
 // admin dentro da aba Inspirações do app.
 // ============================================================
 
+const { assinar } = require("./lib/acesso-ia");
+
 exports.handler = async () => {
   const jobId = `sched_inspirations_${Date.now()}`;
 
@@ -34,7 +36,7 @@ exports.handler = async () => {
     const response = await fetch(backgroundUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jobId, action: "generateInspirations" }),
+      body: JSON.stringify({ jobId, action: "generateInspirations", assinatura: assinar(jobId, "generateInspirations") }),
     });
     console.log("[inspirations-weekly] Background respondeu status:", response.status);
     return { statusCode: 200, body: JSON.stringify({ ok: true, jobId }) };

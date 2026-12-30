@@ -8,6 +8,7 @@
 // ============================================================
 
 const { GoogleGenAI, Modality, Type } = require("@google/genai");
+const { autorizar, assinar, HttpError } = require("./lib/acesso-ia");
 
 const ALLOWED_ORIGINS = [
   "https://freedom.app.br",
@@ -21,7 +22,7 @@ const buildHeaders = (origin) => {
   const allowedOrigin = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
   return {
     "Access-Control-Allow-Origin": allowedOrigin,
-    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
     "Access-Control-Allow-Methods": "POST, OPTIONS",
     "Content-Type": "application/json",
   };
@@ -54,7 +55,13 @@ exports.handler = async (event) => {
     return { statusCode: 400, headers, body: JSON.stringify({ error: "JSON inválido." }) };
   }
 
-  const { action, payload } = body;
+  const { action, payload } = body || {};
+  try {
+    await autorizar(event, body || {});
+  } catch (e) {
+    if (!(e instanceof HttpError)) console.error("[gemini] autorização:", e);
+    return { statusCode: e instanceof HttpError ? e.status : 500, headers, body: JSON.stringify({ error: e instanceof HttpError ? e.message : "Erro ao processar requisição." }) };
+  }
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
   try {
@@ -94,7 +101,7 @@ exports.handler = async (event) => {
         const dispatchResponse = await fetch(backgroundUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ jobId, action, payload: payload || {} }),
+          body: JSON.stringify({ jobId, action, payload: payload || {}, assinatura: assinar(jobId, action) }),
         });
         console.log("[gemini] Background respondeu status:", dispatchResponse.status);
       } catch (err) {

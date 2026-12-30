@@ -7,6 +7,7 @@ const { GoogleGenAI, Type } = require("@google/genai");
 const { initializeApp, getApps, cert } = require("firebase-admin/app");
 const { getFirestore } = require("firebase-admin/firestore");
 const { getStorage } = require("firebase-admin/storage");
+const { assinaturaValida } = require("./lib/acesso-ia");
 
 const initFirebase = () => {
   console.log("[STEP 1] Iniciando Firebase Admin...");
@@ -380,6 +381,11 @@ exports.handler = async (event) => {
 
   if (!jobId || !action || (action !== "generateInspirations" && !body.payload)) {
     console.error("Parâmetros faltando:", { jobId, action, hasPayload: !!body.payload });
+    return;
+  }
+
+  if (!assinaturaValida(jobId, action, body.assinatura)) {
+    console.error("Pedido sem assinatura válida, ignorado:", action);
     return;
   }
 
