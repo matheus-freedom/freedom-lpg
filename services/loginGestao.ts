@@ -24,7 +24,7 @@ const gestaoConfig = {
 
 const ENDPOINT = window.location.hostname === 'localhost'
   ? 'http://localhost:8888/.netlify/functions/login-gestao'
-  : '/.netlify/functions/login-gestao';
+  : '/lpg/.netlify/functions/login-gestao';
 
 export type ResultadoLogin =
   | { status: 'ok' }
