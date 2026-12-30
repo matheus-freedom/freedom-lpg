@@ -12,7 +12,7 @@ service cloud.firestore {
     // Turmas têm nome de aluno: só o professor da turma e o admin.
     match /turmas/{id} {
       allow read: if admin() || (logado() && (resource == null || resource.data.ownerId == request.auth.uid));
-      allow create: if admin() || (logado() && request.resource.data.ownerId == request.auth.uid);
+      // Turma nasce na Gestão; quem cria a pasta é o servidor.
       allow update: if admin() || (logado() && resource.data.ownerId == request.auth.uid
                                             && request.resource.data.ownerId == request.auth.uid);
       allow delete: if admin() || (logado() && resource.data.ownerId == request.auth.uid);
@@ -20,9 +20,49 @@ service cloud.firestore {
     // Cópias de segurança feitas pelo servidor: ninguém acessa pelo site.
     match /turmas_copia/{id} { allow read, write: if false; }
 
-    // O resto segue como estava: qualquer conta logada.
-    match /{colecao}/{resto=**} {
-      allow read, write: if logado() && !(colecao in ['turmas', 'turmas_copia']);
+    // Quem é da equipe: tem perfil (só o servidor cria, ver login-gestao.js)
+    // ou a conta está ligada a alguém da Gestão. Uma conta criada por fora
+    // não passa aqui.
+    function equipe() {
+      return logado() && ('gestaoUid' in request.auth.token
+        || exists(/databases/$(database)/documents/users/$(request.auth.uid)));
     }
+    function mudouSo(campos) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(campos);
+    }
+
+    // Aulas: a biblioteca é de todos para ler e usar. Alterar e apagar, só
+    // quem criou e o admin.
+    match /plans/{id} {
+      function dono() { return resource.data.get('userId', '') == request.auth.uid; }
+      allow read: if admin() || equipe();
+      allow create: if equipe() && request.resource.data.userId == request.auth.uid;
+      allow update: if admin()
+        || (equipe() && dono() && request.resource.data.userId == request.auth.uid)
+        // Usar a aula de um colega grava a tradução do vocabulário
+        // (worksheet) e a imagem gerada na apresentação.
+        || (equipe() && mudouSo(['vocabTranslations', 'illustrationImage']));
+      allow delete: if admin() || (equipe() && dono());
+    }
+
+    // Perfis: cada um vê e edita o seu, sem mexer na função (role).
+    match /users/{uid} {
+      allow get: if admin() || (logado() && request.auth.uid == uid);
+      allow list: if admin();
+      allow update: if logado() && request.auth.uid == uid
+        && mudouSo(['name', 'age', 'gender', 'bio', 'photo']);
+    }
+
+    match /favorites/{uid} {
+      allow read, write: if logado() && request.auth.uid == uid;
+    }
+
+    // Geradas pelo servidor; o site só lê.
+    match /inspirations/{id} { allow read: if equipe(); }
+
+    // Resultado de uma geração: o site busca pelo código e apaga.
+    match /lpg_jobs/{id} { allow get, delete: if equipe(); }
+
+    // Coleção que não está aqui fica fechada para o site.
   }
 }

@@ -246,9 +246,13 @@ const TurmaDetail: React.FC<TurmaDetailProps> = ({ user }) => {
                   <button type="button" onClick={() => setEditing(true)} className="bg-white/5 hover:bg-white/10 border border-white/10 px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-colors">
                     ✎ Editar turma
                   </button>
-                  <button type="button" onClick={() => setConfirm('delete')} className="px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest text-white/30 hover:text-red-400 transition-colors">
-                    Excluir
-                  </button>
+                  {/* Pasta ligada à Gestão voltaria na sincronização seguinte, sem as
+                      aulas e anotações do professor. Só a feita à mão se exclui. */}
+                  {!turma.gestaoId && (
+                    <button type="button" onClick={() => setConfirm('delete')} className="px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest text-white/30 hover:text-red-400 transition-colors">
+                      Excluir
+                    </button>
+                  )}
                 </>
               )}
             </div>
